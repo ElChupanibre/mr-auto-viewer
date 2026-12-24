@@ -15,13 +15,13 @@ extends "res://addons/common/start_xr.gd"
 # panel adds full-look packages (colour + finish + tint + chrome + lights).
 
 var cars: Array = [
-	{"name": "Chrysler 300C SRT8", "short": "300C", "file": "res://models/chry300.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048},
-	{"name": "Chrysler 300C SRT8 (GL)", "short": "GL", "file": "res://models/chry300gl.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048},
-	{"name": "Mercedes-AMG CLK63 (W209)", "short": "CLK63", "file": "res://models/clk63.glb", "length": 4.638, "width": 1.740, "height": 1.405, "wheelbase": 2.715},
-	{"name": "Lada Granta FL", "short": "Granta", "file": "res://models/granta.glb", "length": 4.268, "width": 1.700, "height": 1.500, "wheelbase": 2.476},
-	{"name": "Dodge Magnum SRT8", "short": "Magnum", "file": "res://models/magnum.glb", "length": 5.021, "width": 1.882, "height": 1.481, "wheelbase": 3.048},
-	{"name": "Kawasaki Ninja H2R", "short": "H2R", "file": "res://models/ninjah2.glb", "length": 2.07, "width": 0.77, "height": 1.16, "wheelbase": 1.45},
-	{"name": "Ferrari 248 F1", "short": "F248", "file": "res://models/f248.glb", "length": 4.545, "width": 1.796, "height": 0.959, "wheelbase": 3.05},
+	{"name": "Chrysler 300C SRT8", "short": "300C", "file": "res://models/chry300.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.08, 0.16), "cockpit_wheel": Vector3(-0.38, 0.95, -0.42), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
+	{"name": "Chrysler 300C SRT8 (GL)", "short": "GL", "file": "res://models/chry300gl.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.08, 0.16), "cockpit_wheel": Vector3(-0.39, 0.95, -0.40), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
+	{"name": "Mercedes-AMG CLK63 (W209)", "short": "CLK63", "file": "res://models/clk63.glb", "length": 4.638, "width": 1.740, "height": 1.405, "wheelbase": 2.715, "cockpit_eye": Vector3(-0.34, 1.05, 0.12), "cockpit_wheel": Vector3(-0.34, 0.97, -0.36), "cockpit_wheel_radius": 0.155, "cockpit_wheel_style": "round"},
+	{"name": "Lada Granta FL", "short": "Granta", "file": "res://models/granta.glb", "length": 4.268, "width": 1.700, "height": 1.500, "wheelbase": 2.476, "cockpit_eye": Vector3(-0.35, 1.06, 0.14), "cockpit_wheel": Vector3(-0.33, 0.89, -0.45), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
+	{"name": "Dodge Magnum SRT8", "short": "Magnum", "file": "res://models/magnum.glb", "length": 5.021, "width": 1.882, "height": 1.481, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.09, 0.15), "cockpit_wheel": Vector3(-0.27, 0.98, -0.34), "cockpit_wheel_radius": 0.18, "cockpit_wheel_style": "round"},
+	{"name": "Kawasaki Ninja H2R", "short": "H2R", "file": "res://models/ninjah2.glb", "length": 2.07, "width": 0.77, "height": 1.16, "wheelbase": 1.45, "cockpit_eye": Vector3(0.0, 1.05, 0.0), "cockpit_wheel": Vector3.ZERO, "cockpit_wheel_radius": 0.0, "cockpit_wheel_style": "none"},
+	{"name": "Ferrari 248 F1", "short": "F248", "file": "res://models/f248.glb", "length": 4.545, "width": 1.796, "height": 0.959, "wheelbase": 3.05, "cockpit_eye": Vector3(0.0, 0.67, 0.0), "cockpit_wheel": Vector3(0.0, 0.47, -0.33), "cockpit_wheel_radius": 0.145, "cockpit_wheel_style": "f1"},
 ]
 
 var saturation_levels: Array = [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -123,6 +123,9 @@ var preview_drive_pulse := -1.0
 var preview_drive_reverse_after := -1.0
 var preview_race_elapsed := 0.0
 var preview_race_log := false
+var preview_hide_body_material := ""
+var preview_hide_cockpit_wheel := false
+var preview_no_cockpit := false
 var preview_camera_pitch := -12.0
 var preview_handbrake := false
 var vr_room_enabled := false
@@ -142,6 +145,16 @@ var race_body: VehicleBody3D
 var race_wheels: Array = []
 var race_ground: StaticBody3D
 var race_steer_current := 0.0
+var race_visual_from := Transform3D.IDENTITY
+var race_visual_to := Transform3D.IDENTITY
+var race_visual_primed := false
+var cockpit_view := true
+var cockpit_camera_active := false
+var cockpit_head_reference := Basis.IDENTITY
+var race_origin_saved := false
+var race_origin_transform := Transform3D.IDENTITY
+var race_camera_near := -1.0
+var cockpit_wheel_pivot: Node3D
 var race_props_root: Node3D
 var race_ramp_regions: Array = []
 var vr_track_samples: Array = []
@@ -208,7 +221,12 @@ const MAX_WHEEL_STEER_ANGLE := 0.55
 const RACE_ENGINE_FORCE := 2.8
 const RACE_REVERSE_FORCE := 1.8
 const RACE_BRAKE_FORCE := 1.0
-const RACE_HANDBRAKE_FORCE := 3.0
+const RACE_HANDBRAKE_FORCE := 2.5
+const RACE_FORWARD_REVERSE_BRAKE_MULT := 1.8
+const RACE_HANDBRAKE_ENGINE_MULT := 2.4
+const RACE_DONUT_FORCE := 8.0
+const RACE_DONUT_TORQUE := 1.20
+const RACE_COCKPIT_AUDIO_DB := -5.0
 const RACE_STEER_ANGLE := 0.52
 const RACE_STEER_RATE := 2.0
 const RACE_GRIP_FRONT := 5.5
@@ -581,6 +599,8 @@ func _start_desktop_preview() -> void:
 			preview_drive = true
 		elif arg == "--preview-drive-menu":
 			preview_drive_menu = true
+		elif arg == "--preview-no-cockpit":
+			preview_no_cockpit = true
 		elif arg == "--preview-handbrake":
 			preview_handbrake = true
 		elif arg.begins_with("--preview-drive-steer="):
@@ -593,6 +613,10 @@ func _start_desktop_preview() -> void:
 			preview_drive_reverse_after = float(arg.trim_prefix("--preview-drive-reverse-after="))
 		elif arg == "--preview-race-log":
 			preview_race_log = true
+		elif arg.begins_with("--preview-hide-body-material="):
+			preview_hide_body_material = arg.trim_prefix("--preview-hide-body-material=")
+		elif arg == "--preview-hide-cockpit-wheel":
+			preview_hide_cockpit_wheel = true
 		elif arg.begins_with("--preview-pitch="):
 			preview_camera_pitch = float(arg.trim_prefix("--preview-pitch="))
 		elif arg == "--preview-doors":
@@ -744,6 +768,9 @@ func _preview_start_drive(show_menu: bool = false) -> void:
 		await get_tree().process_frame
 		frames += 1
 	_start_drive()
+	if preview_no_cockpit:
+		cockpit_view = false
+		_update_cockpit_camera(0.0)
 	if show_menu:
 		_set_menu_open(true)
 
@@ -789,7 +816,8 @@ func _update_hint() -> void:
 	if drive_mode and not menu_open:
 		var kmh := int(round(abs(drive_speed) * 3.6))
 		var race_env := "VR-комната" if vr_room_enabled else "AR-пол"
-		hint_label.text = "Заезд 1:10 · %s · %d км/ч\nГаз — верхний курок справа · тормоз/реверс — нижний курок справа\nРучник — нижний курок слева · руль — правый стик · меню — левый стик" % [race_env, kmh]
+		var view_name := "кабина" if cockpit_view else "снаружи"
+		hint_label.text = "Заезд 1:10 · %s · %d км/ч · вид: %s\nГаз — верхний курок справа · тормоз/реверс — нижний курок справа\nРучник (передние) — нижний курок слева · руль — правый стик\nВид — A слева · меню — левый стик" % [race_env, kmh, view_name]
 		return
 	var car_name := ""
 	if car_index >= 0 and car_index < cars.size():
@@ -4073,6 +4101,9 @@ func _start_drive() -> void:
 	race_saved_scale_index = scale_index
 	race_saved_hand_scale = hand_scale
 	race_saved_transform = car_root.global_transform
+	_save_race_player_view()
+	cockpit_view = true
+	cockpit_camera_active = false
 	race_hidden_slots.clear()
 	for slot in car_slots:
 		var other_root: Node3D = slot.get("root")
@@ -4092,6 +4123,7 @@ func _start_drive() -> void:
 	engine_running = true
 	drive_speed = 0.0
 	race_steer_current = 0.0
+	race_visual_primed = false
 	preview_race_elapsed = 0.0
 	engine_rev = 0.16
 	limiter_time = 0.0
@@ -4107,22 +4139,33 @@ func _start_drive() -> void:
 		_ensure_race_props()
 	_place_race_car_start()
 	_create_race_body()
+	_ensure_cockpit_wheel()
+	if desktop_preview and preview_hide_cockpit_wheel:
+		_remove_cockpit_wheel()
+	if desktop_preview and not preview_hide_body_material.is_empty():
+		_preview_hide_body_material(preview_hide_body_material)
 	_ensure_engine_audio()
 	if engine_player != null:
 		engine_player.global_position = car_root.global_position + Vector3.UP * 0.10
 		engine_player.pitch_scale = ENGINE_PITCH_IDLE + engine_rev * ENGINE_PITCH_RANGE
-		engine_player.volume_db = -19.0 + engine_rev * 10.0
+		engine_player.volume_db = -19.0 + engine_rev * 10.0 + (RACE_COCKPIT_AUDIO_DB if cockpit_camera_active else 0.0)
 		engine_player.play()
+	_update_cockpit_camera(0.0)
 	_update_start_button_label()
 	_update_hint()
 
 
 func _stop_drive(exit_vr: bool = true) -> void:
 	var was_driving := drive_mode
+	_restore_race_player_view()
+	race_origin_saved = false
+	cockpit_camera_active = false
+	_remove_cockpit_wheel()
 	drive_mode = false
 	engine_running = false
 	drive_speed = 0.0
 	race_steer_current = 0.0
+	race_visual_primed = false
 	engine_rev = 0.0
 	limiter_time = 0.0
 	limiter_active = false
@@ -4269,6 +4312,19 @@ func _create_race_body() -> void:
 	race_body = body
 
 
+func _race_visual_transform(raw_xf: Transform3D) -> Transform3D:
+	if not race_visual_primed:
+		race_visual_from = raw_xf
+		race_visual_to = raw_xf
+		race_visual_primed = true
+		return raw_xf
+	if raw_xf != race_visual_to:
+		race_visual_from = race_visual_to
+		race_visual_to = raw_xf
+	var fraction := Engine.get_physics_interpolation_fraction()
+	return race_visual_from.interpolate_with(race_visual_to, clampf(fraction, 0.0, 1.0))
+
+
 func _remove_race_body() -> void:
 	if race_body != null:
 		race_body.collision_layer = 0
@@ -4276,6 +4332,196 @@ func _remove_race_body() -> void:
 		race_body.queue_free()
 	race_body = null
 	race_wheels.clear()
+
+
+func _race_car_entry() -> Dictionary:
+	if car_index >= 0 and car_index < cars.size():
+		return cars[car_index] as Dictionary
+	return {}
+
+
+func _cockpit_eye_local() -> Vector3:
+	var entry := _race_car_entry()
+	return entry.get("cockpit_eye", Vector3(-0.34, 1.05, 0.15)) as Vector3
+
+
+func _build_round_cockpit_wheel(pivot: Node3D, radius: float) -> void:
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.035, 0.036, 0.042)
+	dark.metallic = 0.55
+	dark.roughness = 0.42
+	var metal := StandardMaterial3D.new()
+	metal.albedo_color = Color(0.20, 0.21, 0.23)
+	metal.metallic = 0.8
+	metal.roughness = 0.28
+	var marker_mat := StandardMaterial3D.new()
+	marker_mat.albedo_color = Color(0.62, 0.06, 0.04)
+	marker_mat.metallic = 0.2
+	marker_mat.roughness = 0.4
+	var rim_mesh := TorusMesh.new()
+	rim_mesh.inner_radius = maxf(radius - 0.055, 0.01)
+	rim_mesh.outer_radius = radius
+	rim_mesh.rings = 28
+	rim_mesh.ring_segments = 12
+	var rim := MeshInstance3D.new()
+	rim.mesh = rim_mesh
+	rim.material_override = dark
+	rim.rotation.x = PI * 0.5
+	pivot.add_child(rim)
+	for angle in [0.0, PI, -PI * 0.5]:
+		var spoke_root := Node3D.new()
+		spoke_root.rotation.z = angle
+		pivot.add_child(spoke_root)
+		var spoke := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(radius * 0.95, 0.040, 0.020)
+		spoke.mesh = box
+		spoke.material_override = metal
+		spoke.position = Vector3(radius * 0.48, 0.0, 0.0)
+		spoke_root.add_child(spoke)
+	var hub_mesh := CylinderMesh.new()
+	hub_mesh.top_radius = 0.048
+	hub_mesh.bottom_radius = 0.055
+	hub_mesh.height = 0.060
+	hub_mesh.radial_segments = 16
+	var hub := MeshInstance3D.new()
+	hub.mesh = hub_mesh
+	hub.material_override = dark
+	hub.rotation.x = PI * 0.5
+	pivot.add_child(hub)
+	var marker := MeshInstance3D.new()
+	var marker_mesh := BoxMesh.new()
+	marker_mesh.size = Vector3(0.024, 0.045, 0.025)
+	marker.mesh = marker_mesh
+	marker.material_override = marker_mat
+	marker.position = Vector3(0.0, radius - 0.002, 0.0)
+	pivot.add_child(marker)
+
+
+func _build_f1_cockpit_wheel(pivot: Node3D, radius: float) -> void:
+	var dark := StandardMaterial3D.new()
+	dark.albedo_color = Color(0.035, 0.036, 0.042)
+	dark.metallic = 0.55
+	dark.roughness = 0.42
+	var display_mat := StandardMaterial3D.new()
+	display_mat.albedo_color = Color(0.02, 0.07, 0.16)
+	display_mat.emission_enabled = true
+	display_mat.emission = Color(0.05, 0.25, 0.45)
+	display_mat.emission_energy_multiplier = 0.8
+	var half_w := radius * 1.08
+	var half_h := radius * 0.62
+	var bars := [
+		[Vector3(0.0, half_h, 0.0), Vector3(half_w * 2.0, 0.030, 0.045)],
+		[Vector3(0.0, -half_h, 0.0), Vector3(half_w * 2.0, 0.030, 0.045)],
+		[Vector3(-half_w, 0.0, 0.0), Vector3(0.040, half_h * 2.0, 0.045)],
+		[Vector3(half_w, 0.0, 0.0), Vector3(0.040, half_h * 2.0, 0.045)],
+	]
+	for bar in bars:
+		var mi := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = bar[1]
+		mi.mesh = box
+		mi.material_override = dark
+		mi.position = bar[0]
+		pivot.add_child(mi)
+	var display := MeshInstance3D.new()
+	var display_box := BoxMesh.new()
+	display_box.size = Vector3(half_w * 0.55, half_h * 0.62, 0.050)
+	display.mesh = display_box
+	display.material_override = display_mat
+	display.position = Vector3(0.0, 0.0, 0.005)
+	pivot.add_child(display)
+
+
+func _ensure_cockpit_wheel() -> void:
+	if cockpit_wheel_pivot != null or car_root == null:
+		return
+	var entry := _race_car_entry()
+	var style := str(entry.get("cockpit_wheel_style", "round"))
+	if style == "none":
+		return
+	var radius := float(entry.get("cockpit_wheel_radius", 0.18))
+	if radius <= 0.001:
+		return
+	var wheel_pos: Vector3 = entry.get("cockpit_wheel", Vector3(-0.34, 0.73, -0.25))
+	cockpit_wheel_pivot = Node3D.new()
+	cockpit_wheel_pivot.name = "CockpitSteeringWheel"
+	cockpit_wheel_pivot.position = wheel_pos
+	cockpit_wheel_pivot.visible = false
+	car_root.add_child(cockpit_wheel_pivot)
+	if style == "f1":
+		_build_f1_cockpit_wheel(cockpit_wheel_pivot, radius)
+	else:
+		_build_round_cockpit_wheel(cockpit_wheel_pivot, radius)
+
+
+func _preview_hide_body_material(material_name: String) -> void:
+	if material_name.is_empty() or car_model == null:
+		return
+	var tint := StandardMaterial3D.new()
+	tint.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	tint.albedo_color = Color(0.0, 0.0, 0.0, 0.0)
+	tint.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for node in car_model.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi == null or mi.mesh == null:
+			continue
+		for i in range(mi.mesh.get_surface_count()):
+			var mat := mi.mesh.surface_get_material(i)
+			if mat != null and mat.resource_name == material_name:
+				mi.set_surface_override_material(i, tint)
+
+
+func _remove_cockpit_wheel() -> void:
+	if cockpit_wheel_pivot != null:
+		cockpit_wheel_pivot.queue_free()
+		cockpit_wheel_pivot = null
+
+
+func _set_cockpit_wheel_visible(shown: bool) -> void:
+	if cockpit_wheel_pivot != null:
+		cockpit_wheel_pivot.visible = shown
+		cockpit_wheel_pivot.rotation.z = race_steer_current * 2.4
+
+
+func _save_race_player_view() -> void:
+	if race_camera_near < 0.0:
+		race_camera_near = camera.near
+	race_origin_transform = $XROrigin3D.global_transform
+	race_origin_saved = true
+
+
+func _restore_race_player_view() -> void:
+	if race_origin_saved:
+		$XROrigin3D.global_transform = race_origin_transform
+		cockpit_camera_active = false
+	if race_camera_near >= 0.0:
+		camera.near = race_camera_near
+
+
+func _update_cockpit_camera(_delta: float) -> void:
+	if not drive_mode or race_body == null or car_root == null:
+		_set_cockpit_wheel_visible(false)
+		return
+	var want_cockpit := cockpit_view and not menu_open and not calibration_mode
+	if not want_cockpit:
+		_restore_race_player_view()
+		_set_cockpit_wheel_visible(false)
+		return
+	if not cockpit_camera_active:
+		cockpit_head_reference = camera.transform.basis
+		cockpit_camera_active = true
+			# Put the camera at the seat: car rotation, head rotation relative to
+			# the pose at entry, with the physical head translation cancelled.
+	var car_xf := car_root.global_transform
+	var car_basis := car_xf.basis.orthonormalized()
+	var origin_basis := car_basis * cockpit_head_reference.inverse()
+	var eye_world := car_xf * _cockpit_eye_local()
+	var head_local := camera.transform
+	var origin := eye_world - origin_basis * head_local.origin
+	$XROrigin3D.global_transform = Transform3D(origin_basis, origin)
+	camera.near = 0.002
+	_set_cockpit_wheel_visible(true)
 
 
 func _ensure_engine_audio() -> void:
@@ -4337,13 +4583,17 @@ func _update_drive(delta: float) -> void:
 		handbrake = 1.0
 	var handbrake_active := handbrake > 0.5 and not menu_open and not calibration_mode
 	var controls_enabled := not menu_open and not calibration_mode
-	var body_xf := race_body.global_transform
-	var forward := -body_xf.basis.z
+	var raw_body_xf := race_body.global_transform
+	var forward := -raw_body_xf.basis.z
 	drive_speed = race_body.linear_velocity.dot(forward)
 
 	# COPY the physics body onto the visual car before wheels/smoke so the whole
 	# model follows the rigid body. The body origin is raised by the suspension
 	# offset; the visual root sits at the wheels' ground plane.
+	# The physics tick is 60 Hz while the headset renders at 90+ Hz. Copying the
+	# raw body every rendered frame makes the car visibly stutter in turns;
+	# interpolate the visual transform between physics steps instead.
+	var body_xf := _race_visual_transform(raw_body_xf)
 	var visual_origin := body_xf.origin + body_xf.basis * Vector3(0.0, -race_visual_offset, 0.0)
 	car_root.global_transform = Transform3D(
 		body_xf.basis.scaled(Vector3.ONE * RACE_SCALE),
@@ -4357,18 +4607,26 @@ func _update_drive(delta: float) -> void:
 	# so a sharp turn carries the tail out a little instead of railing the car.
 	var rear_grip := RACE_GRIP_REAR * lerpf(1.0, 0.55, clampf(absf(steer), 0.0, 1.0))
 	if handbrake_active:
-		rear_grip *= 0.35
+		rear_grip *= 0.80
+	# A locked front tire with normal grip anchors the car and kills the donut.
+	# Let the locked fronts slide while the rear axle drives.
+	var front_grip := RACE_GRIP_FRONT * (0.18 if handbrake_active else 1.0)
 	for wheel in race_wheels:
 		wheel.engine_force = 0.0
 		wheel.brake = 0.0
-		wheel.wheel_friction_slip = RACE_GRIP_FRONT if wheel.use_as_steering else rear_grip
+		wheel.wheel_friction_slip = front_grip if wheel.use_as_steering else rear_grip
 	if controls_enabled:
 		if handbrake_active:
-			# Handbrake locks the rear pair; the front pair keeps rolling and
-			# steering, which gives the RC car its slide.
+			# Handbrake locks the FRONT pair; throttle still drives the rear
+			# wheels. Holding handbrake + throttle + steering lets the car
+			# pivot around the locked front axle like a donut/drift toy.
 			for wheel in race_wheels:
-				if wheel.use_as_traction:
+				if wheel.use_as_steering:
 					wheel.brake = RACE_HANDBRAKE_FORCE
+			if throttle > 0.05:
+				for wheel in race_wheels:
+					if wheel.use_as_traction:
+						wheel.engine_force = -RACE_ENGINE_FORCE * throttle * RACE_HANDBRAKE_ENGINE_MULT
 		elif throttle > 0.05:
 			for wheel in race_wheels:
 				if wheel.use_as_traction:
@@ -4378,15 +4636,32 @@ func _update_drive(delta: float) -> void:
 		elif brake > 0.05:
 			# Lower trigger = brake that turns into reverse. Driving reverse
 			# torque against forward motion gives the same smooth roll-through
-			# as reverse -> forward, without a momentary handbrake lock.
+			# as reverse -> forward. While still rolling forward use a stronger
+			# reverse torque so it slows down about twice as quickly; the
+			# reverse speed itself stays unchanged.
+			var reverse_force := RACE_REVERSE_FORCE
+			if drive_speed > 0.15:
+				reverse_force *= RACE_FORWARD_REVERSE_BRAKE_MULT
 			for wheel in race_wheels:
 				if wheel.use_as_traction:
-					wheel.engine_force = RACE_REVERSE_FORCE * brake
+					wheel.engine_force = reverse_force * brake
 	else:
 		# Menu open: hold the car so it does not drive into a wall while the
 		# player switches the VR room or the next setting.
 		for wheel in race_wheels:
 			wheel.brake = RACE_BRAKE_FORCE
+
+	if controls_enabled and handbrake_active and throttle > 0.05:
+		# Arcade donut assist: the front axle is locked, so push the rear and
+		# add a steering-proportional yaw impulse. This is deliberately a little
+		# toy-like (GTA) but makes handbrake + gas + steering rotate the car.
+		race_body.apply_central_force(-raw_body_xf.basis.z * RACE_DONUT_FORCE * throttle)
+		var turn := race_steer_current / RACE_STEER_ANGLE
+		race_body.apply_torque(Vector3.UP * turn * RACE_DONUT_TORQUE * throttle)
+	if preview_race_log and race_wheels.size() >= 4:
+		print("WHEELS f0=", race_wheels[0].engine_force, "/", race_wheels[0].brake,
+			" r0=", race_wheels[2].engine_force, "/", race_wheels[2].brake,
+			" steer=", race_body.steering, " throttle=", throttle, " brake=", brake, " hb=", handbrake)
 
 	if engine_running:
 		var abs_ratio := clampf(abs(drive_speed) / RACE_MAX_SPEED_FOR_AUDIO, 0.0, 1.0)
@@ -4407,7 +4682,7 @@ func _update_drive(delta: float) -> void:
 		if engine_player != null:
 			engine_player.global_position = car_root.global_position + Vector3.UP * 0.10
 			var pitch := ENGINE_PITCH_IDLE + engine_rev * ENGINE_PITCH_RANGE
-			var vol := -19.0 + engine_rev * 10.0 + throttle * 2.0
+			var vol := -19.0 + engine_rev * 10.0 + throttle * 2.0 + (RACE_COCKPIT_AUDIO_DB if cockpit_camera_active else 0.0)
 			if limiter_active:
 				pitch += 0.030 * sin(TAU * 24.0 * limiter_time)
 				vol -= 4.0 * (0.5 + 0.5 * sin(TAU * 16.0 * limiter_time))
@@ -4446,7 +4721,8 @@ func _update_drive(delta: float) -> void:
 		var skid := 1.0
 		for wheel in race_wheels:
 			skid = minf(skid, wheel.get_skidinfo())
-		print("RACE pos=", race_body.global_position, " rot_y=", race_body.rotation.y,
+		print("RACE pos=", race_body.global_position, " vis=", car_root.global_position,
+			" pf=", Engine.get_physics_interpolation_fraction(), " rot_y=", race_body.rotation.y,
 			" speed=", drive_speed, " lat=", lat_speed, " skid=", skid,
 			" vy=", race_body.linear_velocity.y,
 			" brake=", brake, " hb=", handbrake, " t=", preview_race_elapsed)
@@ -5672,6 +5948,10 @@ func _place_car_in_front() -> void:
 
 func _process(delta: float) -> void:
 	_update_doors(delta)
+	if drive_mode:
+		# Keep the cockpit camera/menu handoff ahead of the UI anchors in this
+		# frame. The car transform itself is updated later by _update_drive.
+		_update_cockpit_camera(delta)
 	_update_race_transition(delta)
 	_update_ray_masks()
 	_update_pointer(left_ray, left_beam)
@@ -5761,11 +6041,14 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 				_click_ray(left_ray)
 		return
 	if drive_mode:
-		# Race uses only the right controller: trigger (gas), grip (brake),
-		# right stick (steer) and A (handbrake). A/B must not change car settings
-		# and a trigger release must not click body parts mid-race. The left
-		# stick still opens/closes the menu.
-		if button_name == "primary_click" and side == "left":
+		# Right controller: trigger (gas), grip (brake/reverse), stick (steer).
+		# Left grip is the handbrake, left A toggles the cockpit view. A/B must
+		# not change car settings mid-race; left stick still toggles the menu.
+		if button_name == "ax_button" and side == "left":
+			cockpit_view = not cockpit_view
+			_update_cockpit_camera(0.0)
+			_update_hint()
+		elif button_name == "primary_click" and side == "left":
 			_set_menu_open(not menu_open)
 		elif button_name == "trigger_click" and menu_open:
 			if side == "right":
