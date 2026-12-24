@@ -151,6 +151,7 @@ const MANUAL_MOVE_SPEED := 1.6
 const FLOOR_MIN_Y := -0.5
 const FLOOR_MAX_Y := 3.0
 const TABLE_HEIGHT := 0.75
+const ROOM_SURFACE_LAYER := 8
 # Driving is independent of scale too; these are the values previously used at 1:1.
 const DRIVE_MAX_FORWARD := 12.0
 const DRIVE_MAX_REVERSE := 4.0
@@ -185,6 +186,7 @@ var floor_y := 0.0
 var floor_mode := "floor"
 var floor_saved_height := 0.0
 var table_saved_height := TABLE_HEIGHT
+var room_scan_status := ""
 var calibration_root: Node3D
 var calibration_buttons: Array[StaticBody3D] = []
 var floor_grid: MeshInstance3D
@@ -338,6 +340,7 @@ var panel_drag_panel_start_tf := Transform3D.IDENTITY
 @onready var camera: XRCamera3D = $XROrigin3D/XRCamera3D
 @onready var left_controller: XRController3D = $XROrigin3D/LeftController
 @onready var right_controller: XRController3D = $XROrigin3D/RightController
+@onready var room_scene_manager = $XROrigin3D/OpenXRFbSceneManager
 
 
 func _ready() -> void:
@@ -351,6 +354,7 @@ func _ready() -> void:
 	focus_lost.connect(_on_focus_lost)
 	focus_gained.connect(_on_focus_gained)
 	_setup_passthrough()
+	_setup_room_scene()
 	cars_container = Node3D.new()
 	cars_container.name = "CarsContainer"
 	add_child(cars_container)
@@ -413,8 +417,70 @@ func _setup_passthrough() -> void:
 	env_fill = fill
 
 
+func _setup_room_scene() -> void:
+	if room_scene_manager == null or OS.has_feature("pico"):
+		return
+	# auto_create loads saved room data when the OpenXR session starts. If no
+	# room is saved, data_missing fires and the user can press «Сканировать».
+	room_scene_manager.auto_create = true
+	room_scene_manager.openxr_fb_scene_data_missing.connect(_on_room_scene_data_missing)
+	room_scene_manager.openxr_fb_scene_capture_completed.connect(_on_room_scene_capture_completed)
+
+
+func _request_room_scan() -> void:
+	if room_scene_manager == null or OS.has_feature("pico"):
+		room_scan_status = "Сканирование комнаты доступно только на Quest"
+		_update_hint()
+		return
+	if not room_scene_manager.is_scene_capture_supported():
+		room_scan_status = "Сканирование комнаты недоступно на этом шлеме"
+		_update_hint()
+		return
+	room_scan_status = "Сканирую комнату — медленно осмотрись"
+	_update_hint()
+	room_scene_manager.request_scene_capture()
+
+
+func _on_room_scene_data_missing() -> void:
+	room_scan_status = "Комната ещё не отсканирована — нажми «Сканировать»"
+	_update_hint()
+
+
+func _on_room_scene_capture_completed(success: bool) -> void:
+	if not success:
+		room_scan_status = "Сканирование не завершено"
+		_update_hint()
+		return
+	room_scan_status = "Комната отсканирована"
+	if room_scene_manager.are_scene_anchors_created():
+		room_scene_manager.remove_scene_anchors()
+	room_scene_manager.create_scene_anchors()
+	_update_hint()
+
+
+func _surface_height_at(x: float, z: float, fallback: float) -> float:
+	if calibration_mode or room_scene_manager == null or OS.has_feature("pico"):
+		return fallback
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return fallback
+	# Start below a typical ceiling and above tables; walls/ceilings are not
+	# given the surface layer by room_anchor.gd.
+	var from := Vector3(x, 2.4, z)
+	var to := Vector3(x, -1.5, z)
+	var query := PhysicsRayQueryParameters3D.create(from, to, ROOM_SURFACE_LAYER)
+	query.collide_with_bodies = true
+	query.collide_with_areas = false
+	var hit := space.intersect_ray(query)
+	if hit.is_empty():
+		return fallback
+	return float((hit.position as Vector3).y)
+
+
 func _start_desktop_preview() -> void:
 	desktop_preview = true
+	if room_scene_manager != null:
+		room_scene_manager.auto_create = false
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preview-env-energy="):
 			desktop_env_energy = float(arg.trim_prefix("--preview-env-energy="))
@@ -695,7 +761,7 @@ func _update_hint() -> void:
 			var group_title := str(tuning_groups[tuning_group_index].get("title", ""))
 			hint_label.text = "Тюнинг: %s\nГруппа %d из %d · триггер — выбрать вариант\n«Назад» — к меню · ладонь вниз — закрыть" % [group_title, tuning_group_index + 1, tuning_groups.size()]
 	elif menu_open and menu_mode == "garage":
-		hint_label.text = "Гараж · машин: %d из %d\nКнопка модели — спавн её в ряд рядом\nУбрать — последняя машина · Ряд — расставить всех\nПол — привязка к полу: вкл/выкл" % [car_slots.size(), MAX_CARS]
+		hint_label.text = "Гараж · машин: %d из %d\nКнопка модели — спавн её в ряд рядом\nУбрать — последняя машина · Ряд — расставить всех\nРельеф — привязка машин к полу/столу: вкл/выкл" % [car_slots.size(), MAX_CARS]
 	elif menu_open:
 		var detached_line := "\nМеню в мире — граб за руку: поворот+сдвиг; триггер: сдвиг" if menu_detached else ""
 		var feats: PackedStringArray = []
@@ -715,7 +781,8 @@ func _update_hint() -> void:
 			ab_line = "\nA/B: цвет A записан — выбери второй и нажми A/B"
 		elif not ab_a.is_empty():
 			ab_line = "\nA/B: показан цвет %s — нажми для переключения" % ("B" if ab_show_b else "A")
-		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
+		var room_line := ("\n" + room_scan_status) if room_scan_status != "" else ""
+		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line, room_line]
 	else:
 		var multi_line := "\nНад каждой машиной — панель: граб за фон — двигать, клик триггером — выбрать" if car_slots.size() > 1 else ""
 		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину рукой · одна рука — крутить · два хвата на машине — размер%s" % [car_name, scale_labels[scale_index], multi_line]
@@ -1242,6 +1309,7 @@ func _build_palette() -> void:
 
 	# Action buttons: floor calibration, start, reset, close.
 	var actions: Array = [
+		{"name": "ScanRoom", "text": "Сканировать", "w": 0.16},
 		{"name": "CalibOpen", "text": "Калибровка", "w": 0.15},
 		{"name": "StartStop", "text": "Старт", "w": 0.085},
 		{"name": "ResetCar", "text": "Сброс", "w": 0.085},
@@ -1309,7 +1377,7 @@ func _build_spawn_ui() -> void:
 	var gar_defs: Array = [
 		{"name": "GarageRemove", "text": "Убрать", "w": 0.16},
 		{"name": "GarageRow", "text": "Ряд", "w": 0.16},
-		{"name": "GarageFloor", "text": "Пол: вкл", "w": 0.22},
+		{"name": "GarageFloor", "text": "Рельеф: вкл", "w": 0.22},
 		{"name": "GarageBack", "text": "Назад", "w": 0.16},
 	]
 	var gar_gap := 0.014
@@ -1996,7 +2064,9 @@ func _click_ray(ray: RayCast3D) -> void:
 			_select_slot(panel_slot)
 		return
 	var collider_name := str(collider.name)
-	if collider_name == "CalibConfirm":
+	if collider_name == "ScanRoom":
+		_request_room_scan()
+	elif collider_name == "CalibConfirm":
 		_confirm_floor()
 	elif collider_name == "CalibUp":
 		_nudge_floor(0.05)
@@ -2135,6 +2205,10 @@ func _set_color(index: int) -> void:
 func _set_scale(index: int) -> void:
 	scale_index = clampi(index, 0, scale_factors.size() - 1)
 	_apply_scale()
+	# Keep the slot state in sync immediately: spawning the next car and
+	# rebuilding the row read scale_index from the stored state.
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
 	_update_palette_highlight()
 	_update_hint()
 
@@ -2849,12 +2923,14 @@ func _apply_floor_snap_clamp() -> void:
 	for slot in car_slots:
 		var slot_root: Node3D = slot.get("root")
 		if slot_root != null:
-			slot_root.global_position.y = floor_y
+			var surface_y := _surface_height_at(slot_root.global_position.x, slot_root.global_position.z, floor_y)
+			slot["surface_y"] = surface_y
+			slot_root.global_position.y = surface_y
 
 
 func _update_garage_ui() -> void:
 	if garage_floor_label != null:
-		garage_floor_label.text = "Пол: %s" % ("вкл" if floor_snap_on else "выкл")
+		garage_floor_label.text = "Рельеф: %s" % ("вкл" if floor_snap_on else "выкл")
 
 
 func _layout_action_buttons() -> void:
@@ -3829,6 +3905,9 @@ func _spawn_car(index: int) -> void:
 	_ensure_row_basis()
 	var state := _default_slot_state()
 	if not selected_slot.is_empty():
+		# Save first: after changing the scale preset the global scale_index is
+		# newer than the slot's stored state, and the new car should inherit it.
+		_save_slot_state(selected_slot)
 		state["scale_index"] = int((selected_slot["state"] as Dictionary).get("scale_index", 0))
 	var slot := _build_slot(index, state)
 	if slot.get("root") == null:
@@ -4086,14 +4165,26 @@ func _place_slot_in_row(slot: Dictionary, row_index: int, y_keep := -999.0) -> v
 	var root: Node3D = slot["root"]
 	if root == null:
 		return
-	var sc: float = float(scale_factors[int((slot["state"] as Dictionary).get("scale_index", 0))])
-	var half_len := float(slot["length"]) * sc * 0.5
-	var margin := 0.7 + 1.8 * sc
-	var dist := half_len + margin
+	# All cars in the row stand at the same centre depth and the same preset
+	# scale. Previously every car used its own half-length as the distance, so
+	# shorter models stood closer to the viewer and looked larger than longer
+	# ones; the gap was also fixed in metres (0.8 m) and looked huge at 1:18.
+	var row_dist := 0.0
+	var row_scale := 0.0
+	for row_slot in car_slots:
+		var row_sc: float = float(scale_factors[int((row_slot["state"] as Dictionary).get("scale_index", 0))])
+		var row_half_len := float(row_slot["length"]) * row_sc * 0.5
+		row_dist = maxf(row_dist, row_half_len + 0.7 + 1.8 * row_sc)
+		row_scale = maxf(row_scale, row_sc)
+	if row_dist <= 0.0:
+		var own_sc: float = float(scale_factors[int((slot["state"] as Dictionary).get("scale_index", 0))])
+		row_dist = float(slot["length"]) * own_sc * 0.5 + 0.7 + 1.8 * own_sc
+		row_scale = own_sc
+	var row_gap := CAR_ROW_GAP * row_scale
 	var cum := 0.0
 	for i in range(row_index):
-		cum += _slot_row_half_width(car_slots[i]) + _slot_row_half_width(car_slots[i + 1]) + CAR_ROW_GAP
-	var base := spawn_row_origin + spawn_row_forward * dist + spawn_row_right * cum
+		cum += _slot_row_half_width(car_slots[i]) + _slot_row_half_width(car_slots[i + 1]) + row_gap
+	var base := spawn_row_origin + spawn_row_forward * row_dist + spawn_row_right * cum
 	var y := floor_y
 	if not floor_snap_on:
 		y = y_keep if y_keep > -900.0 else float(root.global_position.y)
@@ -4708,9 +4799,11 @@ func _update_car_shadows() -> void:
 			x_axis = x_axis.normalized()
 			yaw = atan2(-x_axis.z, x_axis.x)
 		var car_scale := car_basis.get_scale().x
+		var surface_y := _surface_height_at(root.global_position.x, root.global_position.z, floor_y)
+		slot["surface_y"] = surface_y
 		shadow.global_transform = Transform3D(
 			Basis(Vector3.UP, yaw).scaled(Vector3.ONE * car_scale),
-			Vector3(root.global_position.x, floor_y + 0.002, root.global_position.z)
+			Vector3(root.global_position.x, surface_y + 0.002, root.global_position.z)
 		)
 
 
