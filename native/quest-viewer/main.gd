@@ -8,6 +8,9 @@ extends "res://addons/common/start_xr.gd"
 # Left stick — move the car on the floor (constant speed, independent of scale);
 # right stick — rotate it; grips grab the car, two grips rotate it in 3D.
 # Scale is preset-only: no two-hand or vertical-stick scaling.
+# Appearance extras (main menu row): headlights, window tint, chrome delete,
+# environment brightness, colour A/B compare, showroom turntable. The paint
+# panel adds full-look packages (colour + finish + tint + chrome + lights).
 
 var cars: Array = [
 	{"name": "Chrysler 300C SRT8", "short": "300C", "file": "res://models/chry300.glb", "length": 4.999, "wheelbase": 3.048},
@@ -178,7 +181,7 @@ var sat_highlight: MeshInstance3D
 var menu_open := false
 var menu_forced := false
 var menu_mode := "main"
-var menu_anchor := Vector3(0.0, -0.31, -1.05)
+var menu_anchor := Vector3(0.0, -0.08, -1.0)
 var menu_detached := false
 var menu_world_anchor: Node3D
 var menu_pin_button: StaticBody3D
@@ -222,6 +225,43 @@ var finish_buttons: Array[StaticBody3D] = []
 var finish_highlight: MeshInstance3D
 var finish_index := 0
 
+# Appearance extras (main menu row + paint panel packages).
+var headlights_on := false
+var headlight_materials: Array[BaseMaterial3D] = []
+const HEADLIGHT_EMISSION_ON := 6.0
+# Model-space Z ahead of which an emissive surface counts as a headlight.
+const HEADLIGHT_FRONT_Z := -0.9
+const LIGHT_NAME_EXCLUDES := ["interior", "button", "display", "screen", "cluster", "dial", "stars", "raptor", "gauges", "redblue", "symbols"]
+var tint_index := 0
+var tint_labels: Array = ["нет", "лёгк", "тёмн", "лимо"]
+var glass_materials: Array[BaseMaterial3D] = []
+var glass_base: Dictionary = {}
+const TINT_DARKEN := [1.0, 0.55, 0.22, 0.07]
+const TINT_ALPHA := [0.0, 0.55, 0.80, 0.95]
+var chrome_deleted := false
+var chrome_materials: Array[BaseMaterial3D] = []
+var chrome_base: Dictionary = {}
+const CHROME_DELETED_COLOR := Color(0.020, 0.020, 0.024)
+const CHROME_DELETED_METALLIC := 0.10
+const CHROME_DELETED_ROUGHNESS := 0.30
+var env_energy_index := 2
+var env_energies: Array = [0.6, 1.0, 1.5, 2.2]
+var env_sky_mat: PanoramaSkyMaterial
+var env_sun: DirectionalLight3D
+var env_fill: DirectionalLight3D
+var ab_a: Dictionary = {}
+var ab_b: Dictionary = {}
+var ab_show_b := false
+var turntable_on := false
+const TURNTABLE_SPEED := 0.45
+var feature_labels: Dictionary = {}
+var paint_packages: Array = [
+	{"name": "Стелс", "color": Color(0.030, 0.030, 0.035), "finish": 5, "tint": 3, "chrome": true, "lights": false},
+	{"name": "Шоу", "color": Color(0.62, 0.01, 0.035), "finish": 3, "tint": 0, "chrome": false, "lights": true},
+	{"name": "Хром-люкс", "color": Color(0.76, 0.77, 0.79), "finish": 4, "tint": 1, "chrome": false, "lights": true},
+	{"name": "Ночной", "color": Color(0.012, 0.04, 0.14), "finish": 3, "tint": 2, "chrome": true, "lights": true},
+]
+
 @onready var camera: XRCamera3D = $XROrigin3D/XRCamera3D
 @onready var left_controller: XRController3D = $XROrigin3D/LeftController
 @onready var right_controller: XRController3D = $XROrigin3D/RightController
@@ -259,6 +299,7 @@ func _make_paint_sky() -> Sky:
 	var mat := PanoramaSkyMaterial.new()
 	mat.panorama = load(HDR_STUDIO_ENV_PATH if use_hdri_studio else STUDIO_ENV_PATH)
 	mat.energy_multiplier = desktop_env_energy
+	env_sky_mat = mat
 	sky.sky_material = mat
 	sky.radiance_size = Sky.RADIANCE_SIZE_1024 if use_hdri_studio else Sky.RADIANCE_SIZE_512
 	return sky
@@ -284,11 +325,13 @@ func _setup_passthrough() -> void:
 	sun.rotation_degrees = Vector3(-55, -30, 0)
 	sun.light_energy = 1.3
 	add_child(sun)
+	env_sun = sun
 
 	var fill := DirectionalLight3D.new()
 	fill.rotation_degrees = Vector3(-30, 140, 0)
 	fill.light_energy = 0.45
 	add_child(fill)
+	env_fill = fill
 
 
 func _start_desktop_preview() -> void:
@@ -319,10 +362,12 @@ func _start_desktop_preview() -> void:
 	sun.rotation_degrees = Vector3(-55, -30, 0)
 	sun.light_energy = 1.3
 	add_child(sun)
+	env_sun = sun
 	var fill := DirectionalLight3D.new()
 	fill.rotation_degrees = Vector3(-30, 140, 0)
 	fill.light_energy = 0.45
 	add_child(fill)
+	env_fill = fill
 
 	$XROrigin3D.position = Vector3(0, 1.6, 0)
 	camera.current = true
@@ -524,7 +569,7 @@ func _update_hint() -> void:
 	if car_index >= 0 and car_index < cars.size():
 		car_name = str(cars[car_index].get("name", ""))
 	if menu_open and menu_mode == "paint":
-		hint_label.text = "Цвет и покрытие\nКруг — тон и насыщенность · полоса — темнее/ярче\nПресеты Dark Candy и др. · Назад — в меню\nКлик левого стика — закрыть"
+		hint_label.text = "Цвет и покрытие\nКруг — тон и насыщенность · полоса — темнее/ярче\nПресеты и Комплекты — готовые варианты · Назад — в меню\nКлик левого стика — закрыть"
 	elif menu_open and menu_mode == "body":
 		hint_label.text = "Кузов\nДвери, капот и багажник — кнопки на панели\n«Назад» — в меню · клик левого стика — закрыть"
 	elif menu_open and menu_mode == "tuning":
@@ -536,7 +581,22 @@ func _update_hint() -> void:
 			hint_label.text = "Тюнинг: %s\nГруппа %d из %d · триггер — выбрать вариант\n«Назад» — к меню · ладонь вниз — закрыть" % [group_title, tuning_group_index + 1, tuning_groups.size()]
 	elif menu_open:
 		var detached_line := "\nМеню откреплено — хват на меню перемещает его" if menu_detached else ""
-		hint_label.text = "%s · %s\nМашина · цвет · насыщенность · масштаб%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line]
+		var feats: PackedStringArray = []
+		if headlights_on:
+			feats.append("фары вкл")
+		if tint_index > 0:
+			feats.append("тон %s" % str(tint_labels[tint_index]))
+		if chrome_deleted:
+			feats.append("хром стёрт")
+		if turntable_on:
+			feats.append("поворотный стол")
+		var feat_line := ("\nАктивно: " + ", ".join(feats)) if not feats.is_empty() else ""
+		var ab_line := ""
+		if not ab_a.is_empty() and ab_b.is_empty():
+			ab_line = "\nA/B: цвет A записан — выбери второй и нажми A/B"
+		elif not ab_a.is_empty():
+			ab_line = "\nA/B: показан цвет %s — нажми для переключения" % ("B" if ab_show_b else "A")
+		hint_label.text = "%s · %s\nМашина · цвет · насыщенность · масштаб%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
 	else:
 		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину · два хвата — вращать" % [car_name, scale_labels[scale_index]]
 
@@ -844,7 +904,7 @@ func _build_palette() -> void:
 	palette_root.position = menu_anchor
 	camera.add_child(palette_root)
 
-	_add_pegboard_panel(palette_root, Vector2(0.82, 0.55), -0.08, menu_buttons)
+	_add_pegboard_panel(palette_root, Vector2(0.82, 0.58), -0.09, menu_buttons)
 
 	# Car selection row.
 	var car_btn_w := 0.14
@@ -931,6 +991,31 @@ func _build_palette() -> void:
 		scale_buttons.append(button)
 		menu_buttons.append(button)
 
+	# Appearance extras row: headlights, tint, chrome delete, env brightness,
+	# colour A/B compare and the showroom turntable.
+	var feat_defs: Array = [
+		{"name": "FeatHeadlights", "w": 0.125},
+		{"name": "FeatTint", "w": 0.115},
+		{"name": "FeatChrome", "w": 0.125},
+		{"name": "FeatEnv", "w": 0.11},
+		{"name": "FeatAB", "w": 0.08},
+		{"name": "FeatTurntable", "w": 0.125},
+	]
+	var feat_gap := 0.008
+	var feat_total := feat_gap * float(feat_defs.size() - 1)
+	for fd in feat_defs:
+		feat_total += float(fd["w"])
+	var feat_x := -feat_total * 0.5
+	for fd in feat_defs:
+		var fw := float(fd["w"])
+		var fbutton := _make_ui_button(str(fd["name"]), Vector2(fw, 0.042), Color(0.14, 0.16, 0.2, 1.0))
+		fbutton.position = Vector3(feat_x + fw * 0.5, -0.172, 0.0)
+		feature_labels[str(fd["name"])] = _add_button_label(fbutton, "", 16)
+		palette_root.add_child(fbutton)
+		menu_buttons.append(fbutton)
+		feat_x += fw + feat_gap
+	_update_feature_labels()
+
 	# Action buttons: body panel, palette, floor calibration, start, reset, close.
 	var actions: Array = [
 		{"name": "BodyOpen", "text": "Кузов", "w": 0.09},
@@ -944,7 +1029,7 @@ func _build_palette() -> void:
 	for a in actions:
 		var w := float(a["w"])
 		var button := _make_ui_button(str(a["name"]), Vector2(w, 0.05), Color(0.14, 0.16, 0.2, 1.0))
-		button.position = Vector3(0.0, -0.185, 0.0)
+		button.position = Vector3(0.0, -0.222, 0.0)
 		var action_label := _add_button_label(button, str(a["text"]), 22)
 		if str(a["name"]) == "StartStop":
 			start_stop_label = action_label
@@ -957,14 +1042,14 @@ func _build_palette() -> void:
 
 	# Detach the menu from the view, or pin it back to the view.
 	menu_pin_button = _make_ui_button("MenuPin", Vector2(0.24, 0.04), Color(0.15, 0.27, 0.22, 1.0))
-	menu_pin_button.position = Vector3(0.0, -0.237, 0.0)
+	menu_pin_button.position = Vector3(0.0, -0.272, 0.0)
 	menu_pin_label = _add_button_label(menu_pin_button, "Открепить", 20)
 	palette_root.add_child(menu_pin_button)
 	menu_buttons.append(menu_pin_button)
 
 	# Developer credit / contact button (opens Telegram).
 	var dev_button := _make_ui_button("DeveloperTelegram", Vector2(0.40, 0.04), Color(0.10, 0.17, 0.26, 1.0))
-	dev_button.position = Vector3(0.0, -0.287, 0.0)
+	dev_button.position = Vector3(0.0, -0.320, 0.0)
 	_add_button_label(dev_button, "Разработчик: Телеграмм " + DEVELOPER_TELEGRAM, 20)
 	palette_root.add_child(dev_button)
 	menu_buttons.append(dev_button)
@@ -983,7 +1068,7 @@ func _build_paint_ui() -> void:
 	paint_root.position = menu_anchor + Vector3(0.0, 0.01, 0.0)
 	camera.add_child(paint_root)
 
-	_add_pegboard_panel(paint_root, Vector2(0.92, 0.57), -0.01, paint_buttons)
+	_add_pegboard_panel(paint_root, Vector2(0.92, 0.64), -0.045, paint_buttons)
 
 	_make_ui_label(paint_root, "Цвет и покрытие", 28, Vector3(0.0, 0.228, 0.006), 0.0007, Color(1, 1, 1, 0.95))
 	paint_name_label = _make_ui_label(paint_root, "Пресет", 22, Vector3(0.21, 0.16, 0.006), 0.00065, Color(1, 1, 1, 0.95))
@@ -1123,14 +1208,29 @@ void fragment() {
 		paint_preset_buttons.append(button)
 		paint_buttons.append(button)
 
+	# Full-look packages: colour + finish + tint + chrome + headlights at once.
+	_make_ui_label(paint_root, "Комплекты", 18, Vector3(0.0, -0.208, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	var pack_w := 0.155
+	var pack_h := 0.04
+	var pack_gap := 0.012
+	var pack_total := pack_w * float(paint_packages.size()) + pack_gap * float(paint_packages.size() - 1)
+	var pack_x0 := -pack_total * 0.5 + pack_w * 0.5
+	for i in range(paint_packages.size()):
+		var pack: Dictionary = paint_packages[i]
+		var pack_button := _make_ui_button("Pack_%d" % i, Vector2(pack_w, pack_h), Color(0.14, 0.16, 0.2, 1.0))
+		pack_button.position = Vector3(pack_x0 + float(i) * (pack_w + pack_gap), -0.238, 0.0)
+		_add_button_label(pack_button, str(pack["name"]), 18)
+		paint_root.add_child(pack_button)
+		paint_buttons.append(pack_button)
+
 	var back_button := _make_ui_button("PaintBack", Vector2(0.15, 0.04), Color(0.14, 0.16, 0.2, 1.0))
-	back_button.position = Vector3(-0.13, -0.233, 0.0)
+	back_button.position = Vector3(-0.13, -0.292, 0.0)
 	_add_button_label(back_button, "Назад", 22)
 	paint_root.add_child(back_button)
 	paint_buttons.append(back_button)
 
 	var reset_button := _make_ui_button("PaintReset", Vector2(0.15, 0.04), Color(0.14, 0.16, 0.2, 1.0))
-	reset_button.position = Vector3(0.13, -0.233, 0.0)
+	reset_button.position = Vector3(0.13, -0.292, 0.0)
 	_add_button_label(reset_button, "Сброс", 22)
 	paint_root.add_child(reset_button)
 	paint_buttons.append(reset_button)
@@ -1497,6 +1597,20 @@ func _click_ray(ray: RayCast3D) -> void:
 		_set_color(int(collider_name.trim_prefix("Color_")))
 	elif collider_name.begins_with("Scale_"):
 		_set_scale(int(collider_name.trim_prefix("Scale_")))
+	elif collider_name == "FeatHeadlights":
+		_toggle_headlights()
+	elif collider_name == "FeatTint":
+		_cycle_tint()
+	elif collider_name == "FeatChrome":
+		_toggle_chrome()
+	elif collider_name == "FeatEnv":
+		_cycle_env_energy()
+	elif collider_name == "FeatAB":
+		_toggle_ab()
+	elif collider_name == "FeatTurntable":
+		_toggle_turntable()
+	elif collider_name.begins_with("Pack_"):
+		_apply_paint_package(int(collider_name.trim_prefix("Pack_")))
 	elif collider_name == "DeveloperTelegram":
 		_open_developer_telegram()
 
@@ -1626,6 +1740,180 @@ func _reset_paint_color() -> void:
 	_update_hint()
 
 
+# --- Appearance extras: headlights, tint, chrome delete, env brightness,
+# --- A/B compare, turntable and full-look packages.
+
+
+func _toggle_headlights() -> void:
+	headlights_on = not headlights_on
+	_apply_headlights()
+	_update_feature_labels()
+	_update_hint()
+
+
+func _apply_headlights() -> void:
+	for mat in headlight_materials:
+		if mat == null or not is_instance_valid(mat):
+			continue
+		mat.emission_energy_multiplier = HEADLIGHT_EMISSION_ON if headlights_on else 1.0
+
+
+func _cycle_tint() -> void:
+	tint_index = posmod(tint_index + 1, tint_labels.size())
+	_apply_tint()
+	_update_feature_labels()
+	_update_hint()
+
+
+func _apply_tint() -> void:
+	for mat in glass_materials:
+		if mat == null or not is_instance_valid(mat):
+			continue
+		var base: Dictionary = glass_base.get(mat.get_instance_id(), {})
+		if base.is_empty():
+			continue
+		var c: Color = base["albedo"]
+		var k := float(TINT_DARKEN[tint_index])
+		var tinted := Color(c.r * k, c.g * k, c.b * k, c.a)
+		if tint_index > 0:
+			tinted.a = maxf(c.a, float(TINT_ALPHA[tint_index]))
+		mat.albedo_color = tinted
+
+
+func _toggle_chrome() -> void:
+	chrome_deleted = not chrome_deleted
+	_apply_chrome()
+	_update_feature_labels()
+	_update_hint()
+
+
+func _apply_chrome() -> void:
+	for mat in chrome_materials:
+		if mat == null or not is_instance_valid(mat):
+			continue
+		var base: Dictionary = chrome_base.get(mat.get_instance_id(), {})
+		if base.is_empty():
+			continue
+		if chrome_deleted:
+			mat.albedo_color = CHROME_DELETED_COLOR
+			mat.metallic = CHROME_DELETED_METALLIC
+			mat.roughness = CHROME_DELETED_ROUGHNESS
+		else:
+			mat.albedo_color = base["albedo"]
+			mat.metallic = float(base["metallic"])
+			mat.roughness = float(base["roughness"])
+
+
+func _cycle_env_energy() -> void:
+	env_energy_index = posmod(env_energy_index + 1, env_energies.size())
+	desktop_env_energy = float(env_energies[env_energy_index])
+	_apply_env_energy()
+	_update_feature_labels()
+	_update_hint()
+
+
+func _apply_env_energy() -> void:
+	var k := desktop_env_energy / 1.5
+	if env_sky_mat != null:
+		env_sky_mat.energy_multiplier = desktop_env_energy
+	if env_sun != null:
+		env_sun.light_energy = 1.3 * k
+	if env_fill != null:
+		env_fill.light_energy = 0.45 * k
+
+
+func _toggle_ab() -> void:
+	if ab_a.is_empty():
+		ab_a = _snapshot_color()
+		ab_show_b = false
+	elif ab_b.is_empty():
+		ab_b = _snapshot_color()
+		ab_show_b = true
+	else:
+		ab_show_b = not ab_show_b
+		_restore_color(ab_b if ab_show_b else ab_a)
+		return
+	_update_feature_labels()
+	_update_hint()
+
+
+func _snapshot_color() -> Dictionary:
+	return {
+		"color_index": color_index,
+		"custom_color_enabled": custom_color_enabled,
+		"custom_hue": custom_hue,
+		"custom_sat": custom_sat,
+		"custom_value": custom_value,
+		"saturation_index": saturation_index,
+		"finish_index": finish_index,
+		"paint_color_name": paint_color_name,
+	}
+
+
+func _restore_color(snap: Dictionary) -> void:
+	color_index = clampi(int(snap["color_index"]), 0, colors.size() - 1)
+	custom_color_enabled = bool(snap["custom_color_enabled"])
+	custom_hue = float(snap["custom_hue"])
+	custom_sat = clampf(float(snap["custom_sat"]), 0.0, 1.0)
+	custom_value = clampf(float(snap["custom_value"]), 0.05, 1.0)
+	saturation_index = clampi(int(snap["saturation_index"]), 0, saturation_levels.size() - 1)
+	finish_index = clampi(int(snap["finish_index"]), 0, finish_labels.size() - 1)
+	paint_color_name = str(snap["paint_color_name"])
+	_apply_color()
+	_refresh_paint_ui()
+	_update_palette_highlight()
+	_update_feature_labels()
+	_update_hint()
+
+
+func _toggle_turntable() -> void:
+	turntable_on = not turntable_on
+	_update_feature_labels()
+	_update_hint()
+
+
+func _apply_paint_package(index: int) -> void:
+	if index < 0 or index >= paint_packages.size():
+		return
+	var pack: Dictionary = paint_packages[index]
+	var c: Color = pack["color"]
+	custom_hue = c.h
+	custom_sat = c.s
+	custom_value = c.v
+	custom_color_enabled = true
+	paint_color_name = str(pack["name"])
+	saturation_index = saturation_levels.size() - 1
+	finish_index = clampi(int(pack["finish"]), 0, finish_labels.size() - 1)
+	tint_index = clampi(int(pack["tint"]), 0, tint_labels.size() - 1)
+	chrome_deleted = bool(pack["chrome"])
+	headlights_on = bool(pack["lights"])
+	_apply_color()
+	_apply_tint()
+	_apply_chrome()
+	_apply_headlights()
+	_refresh_paint_ui()
+	_update_palette_highlight()
+	_update_feature_labels()
+	_update_hint()
+
+
+func _update_feature_labels() -> void:
+	if feature_labels.is_empty():
+		return
+	if feature_labels.has("FeatHeadlights"):
+		feature_labels["FeatHeadlights"].text = "Фары: %s" % ("вкл" if headlights_on else "выкл")
+	if feature_labels.has("FeatTint"):
+		feature_labels["FeatTint"].text = "Тон: %s" % str(tint_labels[tint_index])
+	if feature_labels.has("FeatChrome"):
+		feature_labels["FeatChrome"].text = "Хром: %s" % ("стёрт" if chrome_deleted else "завод")
+	if feature_labels.has("FeatEnv"):
+		feature_labels["FeatEnv"].text = "Свет: ×%.1f" % float(env_energies[env_energy_index])
+	if feature_labels.has("FeatAB"):
+		feature_labels["FeatAB"].text = "A/B" if ab_b.is_empty() else ("A/B:%s" % ("B" if ab_show_b else "A"))
+	if feature_labels.has("FeatTurntable"):
+		feature_labels["FeatTurntable"].text = "Стол: %s" % ("вкл" if turntable_on else "выкл")
+
+
 func _set_menu_open(open: bool) -> void:
 	var was_open := menu_open
 	menu_open = open and not calibration_mode
@@ -1731,7 +2019,7 @@ func _layout_action_buttons() -> void:
 			continue
 		var w := float(a["width"])
 		b.position.x = x + w * 0.5
-		b.position.y = -0.185
+		b.position.y = -0.222
 		x += w + gap
 
 
@@ -2285,7 +2573,7 @@ func _set_button_layer(buttons: Array, layer: int) -> void:
 func _build_calibration_ui() -> void:
 	calibration_root = Node3D.new()
 	calibration_root.name = "FloorCalibration"
-	calibration_root.position = Vector3(0.0, -0.44, -1.05)
+	calibration_root.position = Vector3(0.0, -0.30, -1.0)
 	camera.add_child(calibration_root)
 
 	var background := MeshInstance3D.new()
@@ -2488,6 +2776,11 @@ func _load_car(index: int, keep_current_pose := false) -> void:
 	trunk_nodes.clear()
 	trunk_open = false
 	wheel_nodes.clear()
+	headlight_materials.clear()
+	glass_materials.clear()
+	glass_base.clear()
+	chrome_materials.clear()
+	chrome_base.clear()
 	grab_offsets.clear()
 	two_hand_grab.clear()
 	mods_root = null
@@ -2536,6 +2829,12 @@ func _load_car(index: int, keep_current_pose := false) -> void:
 	fit.scale = Vector3.ONE * scale_factor
 
 	_find_paint_materials(inst)
+	_collect_light_materials(inst)
+	_collect_glass_materials(inst)
+	_collect_chrome_materials(inst)
+	_apply_tint()
+	_apply_chrome()
+	_apply_headlights()
 	finish_index = 0
 	_apply_color()
 	_apply_scale()
@@ -2686,6 +2985,120 @@ func _find_paint_materials(root: Node, clear_existing: bool = true) -> void:
 	print("Paint surfaces found: ", paint_surface_found, " — ", material_names.keys())
 
 
+func _collect_light_materials(root: Node3D) -> void:
+	# Emissive surfaces in the front half of the car get their emission boosted
+	# by the headlights toggle. The name filter drops interior gauges, buttons
+	# and decorative strips that happen to sit on a front-facing mesh.
+	headlight_materials.clear()
+	var seen: Dictionary = {}
+	var stack: Array = [[root, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var node: Node = item[0]
+		var xf: Transform3D = item[1]
+		if node is Node3D:
+			xf = xf * (node as Node3D).transform
+		if node is MeshInstance3D:
+			var mi := node as MeshInstance3D
+			if mi.mesh == null:
+				continue
+			for s in range(mi.mesh.get_surface_count()):
+				var mat: Material = mi.get_active_material(s)
+				if mat == null:
+					mat = mi.mesh.surface_get_material(s)
+				if not (mat is BaseMaterial3D):
+					continue
+				var b := mat as BaseMaterial3D
+				if not b.emission_enabled:
+					continue
+				var nm := str(b.resource_name).to_lower()
+				var skip := false
+				for kw in LIGHT_NAME_EXCLUDES:
+					if nm.contains(str(kw)):
+						skip = true
+						break
+				if skip:
+					continue
+				# Front zone: the surface centre must sit well ahead of the cabin.
+				var surface_aabb := mi.mesh.get_aabb()
+				if mi.mesh is ArrayMesh:
+					var arrays: Array = (mi.mesh as ArrayMesh).surface_get_arrays(s)
+					var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+					if verts.size() > 0:
+						var vmin := verts[0]
+						var vmax := verts[0]
+						for v in verts:
+							vmin = vmin.min(v)
+							vmax = vmax.max(v)
+						surface_aabb = AABB(vmin, vmax - vmin)
+				var centre := xf * (surface_aabb.position + surface_aabb.size * 0.5)
+				if centre.z > HEADLIGHT_FRONT_Z:
+					continue
+				var id := b.get_instance_id()
+				if seen.has(id):
+					continue
+				seen[id] = true
+				headlight_materials.append(b)
+		for child in node.get_children():
+			stack.append([child, xf])
+	print("Headlight materials: ", headlight_materials.size())
+
+
+func _collect_glass_materials(root: Node3D) -> void:
+	# Window glass gets the tint; light covers (Glass_..._lights...) stay clear.
+	glass_materials.clear()
+	glass_base.clear()
+	var seen: Dictionary = {}
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var mat: Material = mi.get_active_material(s)
+			if mat == null:
+				mat = mi.mesh.surface_get_material(s)
+			if not (mat is BaseMaterial3D):
+				continue
+			var b := mat as BaseMaterial3D
+			var nm := str(b.resource_name).to_lower()
+			if not nm.begins_with("glass_") or nm.contains("lights"):
+				continue
+			var id := b.get_instance_id()
+			if seen.has(id):
+				continue
+			seen[id] = true
+			glass_base[id] = {"albedo": b.albedo_color, "alpha": b.albedo_color.a}
+			glass_materials.append(b)
+	print("Glass materials: ", glass_materials.size())
+
+
+func _collect_chrome_materials(root: Node3D) -> void:
+	# Chrome trim (bright metallics named Chrome_*) can be deleted to gloss black.
+	chrome_materials.clear()
+	chrome_base.clear()
+	var seen: Dictionary = {}
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var mat: Material = mi.get_active_material(s)
+			if mat == null:
+				mat = mi.mesh.surface_get_material(s)
+			if not (mat is BaseMaterial3D):
+				continue
+			var b := mat as BaseMaterial3D
+			if not str(b.resource_name).to_lower().begins_with("chrome_") or b.metallic <= 0.8:
+				continue
+			var id := b.get_instance_id()
+			if seen.has(id):
+				continue
+			seen[id] = true
+			chrome_base[id] = {"albedo": b.albedo_color, "metallic": b.metallic, "roughness": b.roughness}
+			chrome_materials.append(b)
+	print("Chrome materials: ", chrome_materials.size())
+
+
 func _current_paint_color() -> Color:
 	var sat_mult := float(saturation_levels[saturation_index])
 	if custom_color_enabled:
@@ -2807,6 +3220,9 @@ func _process(delta: float) -> void:
 		return
 
 	_update_grab()
+
+	if turntable_on and not drive_mode and grab_offsets.is_empty():
+		car_root.rotate_y(TURNTABLE_SPEED * delta)
 
 	if drive_mode:
 		_update_drive(delta)
