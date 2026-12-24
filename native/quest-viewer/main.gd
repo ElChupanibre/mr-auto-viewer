@@ -953,7 +953,12 @@ func _make_beam(ray: RayCast3D) -> MeshInstance3D:
 	var box := BoxMesh.new()
 	box.size = Vector3(0.003, 0.003, 1.0)
 	beam.mesh = box
-	beam.material_override = _make_ui_material(Color(0.45, 0.8, 1.0, 0.75), true)
+	# Render layers, top to bottom: pointer beam (20), menu GUI (9-12), cars.
+	# The beam ignores depth and draws last so it is never hidden by the menu.
+	var beam_mat := _make_ui_material(Color(0.45, 0.8, 1.0, 0.75), true)
+	beam_mat.no_depth_test = true
+	beam_mat.render_priority = 20
+	beam.material_override = beam_mat
 	beam.position = Vector3(0, 0, -2.0)
 	beam.scale = Vector3(1, 1, 4.0)
 	ray.add_child(beam)
@@ -961,10 +966,10 @@ func _make_beam(ray: RayCast3D) -> MeshInstance3D:
 
 
 func _update_ray_masks() -> void:
-	# The menu is drawn over everything while open, so the pointer must treat
-	# it as the nearest surface too: car parts stop intercepting the ray, the
-	# beam lands on the panel and clicks never miss behind the body.
-	var mask := 1 if menu_open else (1 | PART_HIT_LAYER)
+	# The pointer stops on the nearest surface of both interactive layers: the
+	# menu GUI (1) and the car parts (2). Rendering keeps the beam on top of
+	# the menu, and the menu on top of the cars.
+	var mask := 1 | PART_HIT_LAYER
 	if left_ray != null:
 		left_ray.collision_mask = mask
 	if right_ray != null:
@@ -2336,6 +2341,14 @@ func _build_car_panel(slot: Dictionary) -> void:
 	cars_container.add_child(leader)
 	slot["leader"] = leader
 
+	# Ride point in car-local space: above the roof centre at a comfortable
+	# lift. Dragging a plate only changes this offset, never a world lock.
+	var lift := maxf(CAR_PANEL_LIFT_MIN, float(slot["roof_y"]) * 0.5 + 0.4)
+	slot["panel_local"] = Vector3(0.0, float(slot["roof_y"]) + lift, 0.0)
+	var slot_root: Node3D = slot["root"]
+	if slot_root != null:
+		panel.global_position = slot_root.global_transform * (slot["panel_local"] as Vector3)
+
 	panel.visible = false
 	leader.visible = false
 	_style_menu_root(panel)
@@ -2370,14 +2383,15 @@ func _update_car_panels() -> void:
 				(c as StaticBody3D).collision_layer = layer
 		if not visible_now:
 			continue
-		if not bool(slot.get("panel_detached", false)):
-			# Keep the panel a comfortable hop above the roof at any scale.
-			var lift := maxf(CAR_PANEL_LIFT_MIN, float(slot["roof_y"]) * 0.5 + 0.4)
-			panel.global_position = _roof_world(slot) + Vector3.UP * lift
-			var to_cam := camera.global_position - panel.global_position
-			to_cam.y = 0.0
-			if to_cam.length_squared() > 0.0001:
-				panel.rotation.y = atan2(to_cam.x, to_cam.z)
+		# The plate rides its car: world position comes from the car transform
+		# plus the user-dragged offset, unless this plate is being dragged now.
+		var dragging: bool = panel_drag_side != "" and panel_drag_slot == slot
+		if not dragging:
+			panel.global_position = root.global_transform * (slot["panel_local"] as Vector3)
+		var to_cam := camera.global_position - panel.global_position
+		to_cam.y = 0.0
+		if to_cam.length_squared() > 0.0001:
+			panel.rotation.y = atan2(to_cam.x, to_cam.z)
 		_update_leader_line(slot)
 
 
@@ -2506,7 +2520,6 @@ func _update_car_panel_drag() -> void:
 			panel_drag_side = side
 			panel_drag_slot = slot
 			panel_drag_mode = "hold" if grip_held else "slide"
-			slot["panel_detached"] = true
 			panel_drag_controller_start = controller.global_position
 			panel_drag_ctrl_start = controller.global_transform
 			panel_drag_panel_start_tf = panel.global_transform
@@ -2529,6 +2542,11 @@ func _update_car_panel_drag() -> void:
 	else:
 		panel2.global_position = panel_drag_panel_start_tf.origin \
 			+ (active.global_position - panel_drag_controller_start)
+	# Store the dragged spot as a car-local offset so the plate keeps riding
+	# the car after the drag ends.
+	var drag_root: Node3D = panel_drag_slot.get("root")
+	if drag_root != null:
+		panel_drag_slot["panel_local"] = drag_root.global_transform.affine_inverse() * panel2.global_position
 
 
 # With several cars the whole row is rebuilt in front of the viewer; a lone
@@ -3369,7 +3387,7 @@ func _make_empty_slot() -> Dictionary:
 		"doors": [], "hood": [], "trunk": [], "wheels": [],
 		"tuning_groups": [], "tuning_selection": [], "tuning_group_index": 0,
 		"tuning_base_parts": {}, "tuning_mod_parts": {}, "mods_root": null,
-		"panel": null, "panel_frame": null, "panel_detached": false,
+		"panel": null, "panel_frame": null, "panel_local": Vector3.ZERO,
 		"panel_last_p0": Vector3.ZERO, "panel_last_p2": Vector3.ZERO,
 		"leader": null,
 	}
