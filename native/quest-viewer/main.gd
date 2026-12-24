@@ -2667,6 +2667,18 @@ func _toggle_floor_snap() -> void:
 	_update_hint()
 
 
+# With floor snap on, a car stands on the calibrated floor: grabbing, two-hand
+# lifting and driving must not raise it off the floor, so Y is clamped back
+# every frame while the toggle is on.
+func _apply_floor_snap_clamp() -> void:
+	if not floor_snap_on:
+		return
+	for slot in car_slots:
+		var slot_root: Node3D = slot.get("root")
+		if slot_root != null:
+			slot_root.global_position.y = floor_y
+
+
 func _update_garage_ui() -> void:
 	if garage_floor_label != null:
 		garage_floor_label.text = "Пол: %s" % ("вкл" if floor_snap_on else "выкл")
@@ -4337,6 +4349,7 @@ func _process(delta: float) -> void:
 		return
 
 	_update_grab()
+	_apply_floor_snap_clamp()
 
 	if turntable_on and not drive_mode and grab_offsets.is_empty():
 		for slot in car_slots:
@@ -4346,6 +4359,7 @@ func _process(delta: float) -> void:
 
 	if drive_mode:
 		_update_drive(delta)
+		_apply_floor_snap_clamp()
 		return
 
 	if not desktop_preview and grab_offsets.is_empty():
