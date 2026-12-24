@@ -1,8 +1,11 @@
 import bpy
+import os
 import sys
 from mathutils import Vector
 
 argv = sys.argv[sys.argv.index('--') + 1:]
+base_blend = os.path.abspath(argv[0]) if len(argv) > 0 else os.path.abspath('chry300-processed.blend')
+mod_blend = os.path.abspath(argv[1]) if len(argv) > 1 else os.path.abspath('mods-probe.blend')
 
 
 def bbox(obj, evaluated=False):
@@ -28,13 +31,13 @@ def bbox(obj, evaluated=False):
 
 
 print('=== BASE ===')
-bpy.ops.wm.open_mainfile(filepath=r'D:\DeepSeek2\mr-viewer\tools\chry300-processed.blend')
+bpy.ops.wm.open_mainfile(filepath=base_blend)
 for o in bpy.data.objects:
     if o.type == 'MESH':
         print('BASE', o.name, bbox(o), 'tris', sum(len(p.vertices) - 2 for p in o.data.polygons))
 
 print('=== MOD PROBE ===')
-bpy.ops.wm.open_mainfile(filepath=r'D:\DeepSeek2\mr-viewer\tools\mods-probe.blend')
+bpy.ops.wm.open_mainfile(filepath=mod_blend)
 try:
     bpy.ops.preferences.addon_enable(module='bl_ext.user_default.sollumz')
 except Exception:
