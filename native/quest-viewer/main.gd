@@ -308,6 +308,7 @@ func _ready() -> void:
 	_build_features_ui()
 	_build_tuning_ui()
 	_build_calibration_ui()
+	_apply_menu_overlay()
 	# GUI живёт в мире: граб вращает и двигает, триггер сдвигает.
 	_set_menu_detached(true)
 	_load_car(0)
@@ -483,6 +484,7 @@ func _start_desktop_preview() -> void:
 	_build_features_ui()
 	_build_tuning_ui()
 	_build_calibration_ui()
+	_apply_menu_overlay()
 	_set_menu_detached(true)
 	_load_car(car_to_load)
 	if preview_color >= 0:
@@ -1031,9 +1033,9 @@ func _build_paint_ui() -> void:
 	paint_root.position = menu_anchor + Vector3(0.0, 0.01, 0.0)
 	camera.add_child(paint_root)
 
-	_add_pegboard_panel(paint_root, Vector2(0.92, 0.67), -0.10, paint_buttons)
+	_add_pegboard_panel(paint_root, Vector2(0.92, 0.70), -0.095, paint_buttons)
 
-	_make_ui_label(paint_root, "Цвет и покрытие", 28, Vector3(0.0, 0.215, 0.006), 0.0007, Color(1, 1, 1, 0.95))
+	_make_ui_label(paint_root, "Цвет и покрытие", 28, Vector3(0.0, 0.228, 0.006), 0.0007, Color(1, 1, 1, 0.95))
 
 	# Quick colour swatches (moved from the main page).
 	var swatch_w := 0.045
@@ -1044,7 +1046,7 @@ func _build_paint_ui() -> void:
 	for i in range(colors.size()):
 		var color_i: Color = colors[i]
 		var swatch_button := _make_ui_button("Color_%d" % i, Vector2(swatch_w, swatch_h), color_i)
-		swatch_button.position = Vector3(swatch_x0 + float(i) * (swatch_w + swatch_gap), 0.195, 0.0)
+		swatch_button.position = Vector3(swatch_x0 + float(i) * (swatch_w + swatch_gap), 0.19, 0.0)
 		paint_root.add_child(swatch_button)
 		swatch_buttons.append(swatch_button)
 		paint_buttons.append(swatch_button)
@@ -1118,7 +1120,7 @@ func _build_paint_ui() -> void:
 	var value_shader := Shader.new()
 	value_shader.code = """
 shader_type spatial;
-render_mode unshaded, cull_disabled;
+render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never;
 uniform float hue = 0.0;
 uniform float sat = 0.85;
 vec3 hsv2rgb(vec3 c) {
@@ -1129,6 +1131,8 @@ vec3 hsv2rgb(vec3 c) {
 void fragment() {
 	float v = mix(0.05, 1.0, UV.x);
 	ALBEDO = hsv2rgb(vec3(hue, sat, v));
+	// Write ALPHA so the bar goes to the transparent pass and stays over the car.
+	ALPHA = 1.0;
 }
 """
 	paint_value_mat = ShaderMaterial.new()
@@ -1157,7 +1161,7 @@ void fragment() {
 	paint_root.add_child(paint_value_marker)
 
 	# Saturation row (moved from the main page).
-	_make_ui_label(paint_root, "Насыщенность", 18, Vector3(0.0, -0.068, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	_make_ui_label(paint_root, "Насыщенность", 18, Vector3(0.0, -0.062, 0.006), 0.00055, Color(1, 1, 1, 0.85))
 	var sat_btn_w := 0.09
 	var sat_btn_h := 0.045
 	var sat_gap := 0.012
@@ -1545,6 +1549,7 @@ func _make_highlight(size: Vector3, parent: Node3D = null) -> MeshInstance3D:
 	var highlight := MeshInstance3D.new()
 	var box := BoxMesh.new()
 	box.size = size
+	highlight.name = "MenuHighlight"
 	highlight.mesh = box
 	highlight.material_override = _make_ui_material(Color(1, 1, 1, 1), false)
 	highlight.position = Vector3(0, 0, -0.005)
@@ -1552,6 +1557,48 @@ func _make_highlight(size: Vector3, parent: Node3D = null) -> MeshInstance3D:
 		parent = palette_root
 	parent.add_child(highlight)
 	return highlight
+
+
+func _style_menu_material(mat: Material, priority: int) -> void:
+	# Menu surfaces live in the transparent queue with the depth test off, so
+	# the panel is always drawn over the car even up close. The render priority
+	# keeps the layers in order: board 9, highlight 10, buttons 11, text 12.
+	if mat is BaseMaterial3D:
+		var b := mat as BaseMaterial3D
+		b.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		b.no_depth_test = true
+	mat.render_priority = priority
+
+
+func _apply_menu_overlay() -> void:
+	var roots: Array = [palette_root, paint_root, body_root, feat_root, tuning_root, calibration_root]
+	for root in roots:
+		if root == null:
+			continue
+		for mi in root.find_children("*", "MeshInstance3D", true, false):
+			var mesh_node := mi as MeshInstance3D
+			var materials: Array = []
+			if mesh_node.material_override != null:
+				materials.append(mesh_node.material_override)
+			if mesh_node.mesh != null:
+				for s in range(mesh_node.mesh.get_surface_count()):
+					var mat: Material = mesh_node.mesh.surface_get_material(s)
+					if mat != null:
+						materials.append(mat)
+			var priority := 9
+			var parent: Node = mesh_node.get_parent()
+			if parent != null and (parent is StaticBody3D or str(parent.name) == "PaintWheel"):
+				priority = 11
+			elif mesh_node.name == "MenuHighlight":
+				priority = 10
+			for mat2 in materials:
+				if mat2 is ShaderMaterial:
+					priority = 11
+				_style_menu_material(mat2 as Material, priority)
+		for label in root.find_children("*", "Label3D", true, false):
+			var lbl := label as Label3D
+			lbl.no_depth_test = true
+			lbl.render_priority = 12
 
 
 func _update_palette_highlight() -> void:
