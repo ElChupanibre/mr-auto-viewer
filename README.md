@@ -6,7 +6,7 @@ MR Auto Viewer — просмотрщик автомобилей в AR для **
 **WebXR AR** в Quest Browser и автономное **нативное приложение** на Godot/OpenXR.
 Three.js, модели и текстуры лежат локально; интернет для работы не нужен.
 
-Версия: **0.1.0**.
+Версия: **0.1.1**.
 
 ## Модели
 
@@ -87,10 +87,10 @@ start-server.cmd
 
 ## Нативное приложение Quest
 
-Проект `native/quest-viewer` (Godot 4.7.2 + OpenXR Vendors 5.2.1). Готовый Quest-APK
-лежит в [GitHub Releases](https://github.com/ElChupanibre/mr-auto-viewer/releases)
-(`build/MRAutoViewer.apk` в git не входит; ~180 МБ, пакет `com.mrviewer.auto`, приложение
-**MR Auto Viewer**). Собирается командой экспорта Godot
+Проект `native/quest-viewer` (Godot 4.7.2 + OpenXR Vendors 5.2.1). Готовые Quest- и
+Pico-APK лежат в [GitHub Releases](https://github.com/ElChupanibre/mr-auto-viewer/releases)
+(`build/*.apk` в git не входят; ~180 МБ, пакет `com.mrviewer.auto`, приложение
+**MR Auto Viewer**). Quest-сборка собирается командой
 `--export-debug "Meta Quest" build/MRAutoViewer.apk`.
 
 ### Запуск и калибровка
@@ -158,11 +158,11 @@ Pico-плагин, отключает Meta-плагин и убирает Oculus
 `/interaction_profiles/bytedance/pico4_controller` (Pico 4 / 4 Ultra). Сборка:
 `--export-debug "Pico" build/MRAutoViewer-Pico.apk`.
 
-Pico-APK в релиз не входит. Настройка `xr/openxr/extensions/meta/passthrough` включена
-для Quest, но в Pico-пресете добавлен custom feature `pico`, а в `project.godot` —
+Pico-сборка входит в общий релиз. Настройка `xr/openxr/extensions/meta/passthrough`
+включена для Quest, но в Pico-пресете добавлен custom feature `pico`, а в `project.godot` —
 переопределение `openxr/extensions/meta/passthrough.pico=false`. Поэтому Pico использует
 стандартный OpenXR alpha-blend, а Quest — Meta passthrough; исходники остаются в одной ветке,
-отдельная ветка не нужна.
+отдельная ветка не нужна. Passthrough проверен на Pico 4 Ultra.
 
 ### Проверка на ПК без шлема
 
