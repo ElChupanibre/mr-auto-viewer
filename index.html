@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#0b0e14">
+  <title>MR Auto Viewer — автомобили в AR</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/addons/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">MR</div>
+        <div class="brand-text">
+          <h1>Auto Viewer</h1>
+          <p>Автомобили в дополненной реальности</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="xrStatus" class="status status-check">Проверка WebXR…</span>
+        <button id="arButton" class="btn primary" type="button" disabled>Войти в AR</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar">
+        <section>
+          <h2 class="section-title">Модели</h2>
+          <div id="modelList" class="model-list" role="list"></div>
+        </section>
+
+        <section class="paint-section">
+          <h2 class="section-title">Цвет кузова</h2>
+          <div id="paintPanel">
+            <div id="swatches" class="swatches" role="group" aria-label="Пресеты цвета"></div>
+            <div class="paint-row">
+              <label class="color-custom">
+                <span>Свой цвет</span>
+                <input id="colorInput" type="color" value="#6d0f16" aria-label="Выбрать цвет кузова">
+              </label>
+              <button id="paintReset" class="btn ghost small" type="button">Сброс</button>
+            </div>
+            <div id="finishRow" class="segmented" role="group" aria-label="Тип покрытия">
+              <button type="button" data-finish="original" class="active">Заводской</button>
+              <button type="button" data-finish="gloss">Глянец</button>
+              <button type="button" data-finish="metallic">Металлик</button>
+              <button type="button" data-finish="matte">Мат</button>
+            </div>
+            <p id="paintNote" class="paint-note hidden"></p>
+          </div>
+        </section>
+
+        <section class="scale-section">
+          <h2 class="section-title">Масштаб в AR</h2>
+          <div id="scalePresets" class="mod-chips" role="group" aria-label="Масштаб модели в AR"></div>
+          <p class="scale-note">Применяется при размещении. В AR меняется только пресетами или кнопкой A/X на левом контроллере.</p>
+        </section>
+
+        <section class="mods-section hidden" id="modsSection">
+          <h2 class="section-title">Тюнинг</h2>
+          <div id="modsList" class="mods-list"></div>
+          <p id="modsNote" class="paint-note hidden"></p>
+        </section>
+
+        <section class="door-section hidden" id="doorsSection">
+          <h2 class="section-title">Кузов</h2>
+          <div class="mod-chips" role="group" aria-label="Двери, капот и багажник автомобиля">
+            <button id="doorToggle" class="mod-chip" type="button" aria-pressed="false">Открыть двери</button>
+            <button id="hoodToggle" class="mod-chip" type="button" aria-pressed="false" hidden>Открыть капот</button>
+            <button id="trunkToggle" class="mod-chip" type="button" aria-pressed="false" hidden>Открыть багажник</button>
+          </div>
+        </section>
+
+        <section class="info-section">
+          <h2 class="section-title">Управление</h2>
+          <ul class="controls-list">
+            <li><b>На ПК:</b> ЛКМ — вращение, колесо — масштаб, ПКМ — сдвиг.</li>
+            <li><b>В AR:</b> наведите луч на пол и нажмите курок — машина встанет в комнате.</li>
+            <li><b>Захват (Grip):</b> двигать модель; двумя руками — вращение в любой плоскости (масштаб не меняется).</li>
+            <li><b>Стик:</b> ← → вращать. Масштаб — только пресетами или A/X слева.</li>
+            <li><b>A/X</b> справа — следующий цвет, слева — масштаб; <b>B/Y</b> — выход; клик стика — сброс масштаба.</li>
+            <li><b>Кузов:</b> кнопки дверей, капота и багажника в панели и в AR; дверные стёкла двигаются вместе с дверями.</li>
+          </ul>
+          <p class="scale-note">Пресеты масштаба — от 1:18 до 1:1.</p>
+        </section>
+
+        <section class="info-section">
+          <a class="btn primary author-button" href="https://t.me/El_Chupan1bre" target="_blank" rel="noopener">Разработчик: Телеграмм @El_Chupan1bre</a>
+        </section>
+      </aside>
+
+      <section class="viewport" id="viewport">
+        <canvas id="scene"></canvas>
+        <div id="desktopHint" class="desktop-hint">Выберите модель · вращайте мышью · нажмите «Войти в AR» в шлеме</div>
+        <div id="errorBanner" class="banner hidden" role="alert"></div>
+      </section>
+    </main>
+
+    <div id="loading" class="overlay hidden">
+      <div class="spinner"></div>
+      <div id="loadingText">Загрузка модели…</div>
+    </div>
+
+    <div id="arOverlay" class="ar-overlay" hidden>
+      <div id="arHint" class="ar-hint"></div>
+      <div class="ar-controls">
+        <button id="arConfirm" class="ar-confirm" type="button" hidden>Поставить здесь</button>
+        <div id="arSwatches" class="ar-row" role="group" aria-label="Цвет кузова в AR"></div>
+        <div class="ar-row">
+          <div id="arScales" class="ar-row-inner" role="group" aria-label="Масштаб в AR"></div>
+          <button id="arPaintReset" class="ar-chip" type="button">Сброс цвета</button>
+        </div>
+        <div class="ar-row" role="group" aria-label="Кузов автомобиля в AR">
+          <button id="arDoorToggle" class="ar-chip" type="button" aria-pressed="false" hidden>Двери</button>
+          <button id="arHoodToggle" class="ar-chip" type="button" aria-pressed="false" hidden>Капот</button>
+          <button id="arTrunkToggle" class="ar-chip" type="button" aria-pressed="false" hidden>Багажник</button>
+        </div>
+      </div>
+      <button id="arExit" class="ar-exit" type="button">Выйти из AR</button>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

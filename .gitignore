@@ -1,0 +1,35 @@
+# Local build output / caches
+.godot/
+**/.godot/
+**/build/
+**/android/
+*.apk
+*.aab
+
+# Local-only source material and extracted GTA data
+extracted/
+logs/
+certs/
+BRIEF.md
+tools/.venv/
+tools/blender-user/
+tools/Sollumz-src/
+tools/backups/
+tools/removed-vehicles/
+tools/tuning-archive/
+tools/*.blend
+tools/*.blend1
+tools/quest-test.*
+tools/*.txt
+tools/*/
+
+# Godot extracts these textures from the .glb files on import
+native/quest-viewer/models/*.png
+native/quest-viewer/models/*.png.import
+
+# Local sample project
+native/quest-sample/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

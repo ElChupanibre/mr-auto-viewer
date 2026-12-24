@@ -1,0 +1,57 @@
+{
+  "models": [
+    {
+      "id": "chry300",
+      "name": "Chrysler 300C SRT8",
+      "file": "models/chry300.glb",
+      "thumbnail": "thumbnails/chry300.png",
+      "meta": "GTA V mod · 4.999 × 1.882 × 1.471 м · 1:1",
+      "modelYaw": -90,
+      "official": { "length": 4.999, "width": 1.882, "height": 1.471 }
+    },
+    {
+      "id": "chry300gl",
+      "name": "Chrysler 300C SRT8 (GL)",
+      "file": "models/chry300gl.glb",
+      "thumbnail": "thumbnails/chry300gl.png",
+      "meta": "GTA V mod · 4.999 × 1.882 × 1.471 м · 1:1",
+      "modelYaw": -90,
+      "official": { "length": 4.999, "width": 1.882, "height": 1.471 }
+    },
+    {
+      "id": "clk63",
+      "name": "Mercedes-AMG CLK63 (W209)",
+      "file": "models/clk63.glb",
+      "thumbnail": "thumbnails/clk63.png",
+      "meta": "GTA V mod · 4.638 × 1.740 × 1.405 м · 1:1",
+      "modelYaw": -90,
+      "official": { "length": 4.638, "width": 1.740, "height": 1.405 }
+    },
+    {
+      "id": "granta",
+      "name": "Lada Granta FL",
+      "file": "models/granta.glb",
+      "thumbnail": "thumbnails/granta.png",
+      "meta": "GTA V mod · 4.268 × 1.700 × 1.500 м · 1:1",
+      "modelYaw": -90,
+      "official": { "length": 4.268, "width": 1.700, "height": 1.500 }
+    },
+    {
+      "id": "magnum",
+      "name": "Dodge Magnum SRT8",
+      "file": "models/magnum.glb",
+      "thumbnail": "thumbnails/magnum.png",
+      "meta": "GTA V mod · 5.021 × 1.882 × 1.481 м · 1:1",
+      "modelYaw": -90,
+      "official": { "length": 5.021, "width": 1.882, "height": 1.481 }
+    },
+    {
+      "id": "stub-car",
+      "name": "Stub Sedan",
+      "file": "models/stub-car.glb",
+      "thumbnail": "thumbnails/stub-car.png",
+      "meta": "Заглушка · ≈ 4.6 × 1.9 × 1.5 м · 1:1",
+      "modelYaw": 0
+    }
+  ]
+}

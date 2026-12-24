@@ -1,0 +1,9 @@
+* text=auto
+*.glb binary
+*.blend binary
+*.wav binary
+*.png binary
+*.jpg binary
+*.hdr binary
+*.apk binary
+*.aab binary
