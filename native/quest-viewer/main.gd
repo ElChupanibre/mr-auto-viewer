@@ -61,9 +61,9 @@ var paint_name_label: Label3D
 var paint_wheel_marker: MeshInstance3D
 var paint_value_marker: MeshInstance3D
 var paint_value_mat: ShaderMaterial
-var paint_wheel_center := Vector2(-0.27, 0.05)
+var paint_wheel_center := Vector2(-0.27, 0.10)
 var paint_wheel_radius := 0.11
-var paint_value_center := Vector2(0.24, 0.0)
+var paint_value_center := Vector2(0.24, 0.045)
 var paint_value_width := 0.30
 var desktop_preview_yaw := 0.0
 var desktop_env_energy := 1.5
@@ -151,7 +151,6 @@ const MANUAL_MOVE_SPEED := 1.6
 const FLOOR_MIN_Y := -0.5
 const FLOOR_MAX_Y := 3.0
 const TABLE_HEIGHT := 0.75
-const ROOM_SURFACE_LAYER := 8
 # Driving is independent of scale too; these are the values previously used at 1:1.
 const DRIVE_MAX_FORWARD := 12.0
 const DRIVE_MAX_REVERSE := 4.0
@@ -186,10 +185,8 @@ var floor_y := 0.0
 var floor_mode := "floor"
 var floor_saved_height := 0.0
 var table_saved_height := TABLE_HEIGHT
-var room_scan_status := ""
 var physics_mode := false
 var physics_toggle_label: Label3D
-var physics_holds: Dictionary = {}
 var car_plate_mode := 0
 var data_button_label: Label3D
 var calibration_root: Node3D
@@ -325,7 +322,7 @@ const INTERIOR_NAME_KEYS := ["interior", "leather", "carpet", "cloth", "fabric",
 var cars_container: Node3D
 var car_slots: Array = []
 var selected_slot: Dictionary = {}
-var floor_snap_on := true
+
 const MAX_CARS := 5
 const CAR_PANEL_LIFT := 2.0
 const CAR_ROW_GAP := 0.8
@@ -336,7 +333,6 @@ var spawn_row_right := Vector3.RIGHT
 var spawn_row_yaw := 0.0
 var spawn_root: Node3D
 var spawn_buttons: Array = []
-var garage_floor_label: Label3D
 var panel_drag_side := ""
 var panel_drag_slot: Dictionary = {}
 var panel_drag_ctrl_start := Transform3D.IDENTITY
@@ -345,7 +341,6 @@ var panel_drag_panel_start_tf := Transform3D.IDENTITY
 @onready var camera: XRCamera3D = $XROrigin3D/XRCamera3D
 @onready var left_controller: XRController3D = $XROrigin3D/LeftController
 @onready var right_controller: XRController3D = $XROrigin3D/RightController
-@onready var room_scene_manager = $XROrigin3D/OpenXRFbSceneManager
 
 
 func _ready() -> void:
@@ -359,7 +354,6 @@ func _ready() -> void:
 	focus_lost.connect(_on_focus_lost)
 	focus_gained.connect(_on_focus_gained)
 	_setup_passthrough()
-	_setup_room_scene()
 	cars_container = Node3D.new()
 	cars_container.name = "CarsContainer"
 	add_child(cars_container)
@@ -422,72 +416,8 @@ func _setup_passthrough() -> void:
 	env_fill = fill
 
 
-func _setup_room_scene() -> void:
-	if room_scene_manager == null or OS.has_feature("pico"):
-		return
-	# auto_create loads saved room data when the OpenXR session starts. If no
-	# room is saved, data_missing fires and the user can press «Сканировать».
-	room_scene_manager.auto_create = true
-	room_scene_manager.openxr_fb_scene_data_missing.connect(_on_room_scene_data_missing)
-	room_scene_manager.openxr_fb_scene_capture_completed.connect(_on_room_scene_capture_completed)
-
-
-func _request_room_scan() -> void:
-	if room_scene_manager == null or OS.has_feature("pico"):
-		room_scan_status = "Сканирование комнаты доступно только на Quest"
-		_update_hint()
-		return
-	if not room_scene_manager.is_scene_capture_supported():
-		room_scan_status = "Сканирование комнаты недоступно на этом шлеме"
-		_update_hint()
-		return
-	room_scan_status = "Сканирую комнату — медленно осмотрись"
-	_update_hint()
-	room_scene_manager.request_scene_capture()
-
-
-func _on_room_scene_data_missing() -> void:
-	print("Room scene data missing")
-	room_scan_status = "Комната ещё не отсканирована — нажми «Сканировать»"
-	_update_hint()
-
-
-func _on_room_scene_capture_completed(success: bool) -> void:
-	print("Room scene capture completed: ", success)
-	if not success:
-		room_scan_status = "Сканирование не завершено"
-		_update_hint()
-		return
-	room_scan_status = "Комната отсканирована"
-	if room_scene_manager.are_scene_anchors_created():
-		room_scene_manager.remove_scene_anchors()
-	room_scene_manager.create_scene_anchors()
-	_update_hint()
-
-
-func _surface_height_at(x: float, z: float, fallback: float) -> float:
-	if calibration_mode or room_scene_manager == null or OS.has_feature("pico"):
-		return fallback
-	var space := get_world_3d().direct_space_state
-	if space == null:
-		return fallback
-	# Start below a typical ceiling and above tables; walls/ceilings are not
-	# given the surface layer by room_anchor.gd.
-	var from := Vector3(x, 2.4, z)
-	var to := Vector3(x, -1.5, z)
-	var query := PhysicsRayQueryParameters3D.create(from, to, ROOM_SURFACE_LAYER)
-	query.collide_with_bodies = true
-	query.collide_with_areas = false
-	var hit := space.intersect_ray(query)
-	if hit.is_empty():
-		return fallback
-	return float((hit.position as Vector3).y)
-
-
 func _start_desktop_preview() -> void:
 	desktop_preview = true
-	if room_scene_manager != null:
-		room_scene_manager.auto_create = false
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preview-env-energy="):
 			desktop_env_energy = float(arg.trim_prefix("--preview-env-energy="))
@@ -603,8 +533,6 @@ func _start_desktop_preview() -> void:
 			preview_deselect = true
 		elif arg.begins_with("--preview-spawn="):
 			preview_spawn = int(arg.trim_prefix("--preview-spawn="))
-		elif arg == "--preview-nosnap":
-			floor_snap_on = false
 		elif arg == "--preview-info":
 			preview_info = true
 		elif arg == "--preview-physics":
@@ -703,13 +631,12 @@ func _start_desktop_preview() -> void:
 		_set_info_enabled(true)
 	if preview_physics:
 		_set_physics_mode(true)
-	if preview_fall and not selected_slot.is_empty():
-		var fall_root: Node3D = selected_slot.get("root")
-		if fall_root != null:
-			fall_root.global_position.y += 1.0
-			selected_slot["falling"] = true
-			selected_slot["fall_vel_y"] = 0.0
-			selected_slot["upright_basis"] = Basis(Vector3.UP, _yaw_from_basis(fall_root.global_transform.basis))
+	if preview_fall:
+		for slot in car_slots:
+			var fall_root: Node3D = slot.get("root")
+			if fall_root != null:
+				fall_root.global_position.y += 1.0
+				_start_car_falling(slot)
 	if preview_drive:
 		_preview_start_drive(preview_drive_menu)
 	if shot_path != "":
@@ -747,7 +674,7 @@ func _create_hint() -> void:
 	hint_label.outline_size = 8
 	hint_label.modulate = Color(1, 1, 1, 0.95)
 	hint_label.no_depth_test = true
-	hint_label.position = Vector3(0.0, 0.34, -1.25)
+	hint_label.position = Vector3(0.0, 0.48, -1.25)
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	camera.add_child(hint_label)
 	_update_hint()
@@ -785,7 +712,7 @@ func _update_hint() -> void:
 			var group_title := str(tuning_groups[tuning_group_index].get("title", ""))
 			hint_label.text = "Тюнинг: %s\nГруппа %d из %d · триггер — выбрать вариант\n«Назад» — к меню · ладонь вниз — закрыть" % [group_title, tuning_group_index + 1, tuning_groups.size()]
 	elif menu_open and menu_mode == "garage":
-		hint_label.text = "Гараж · машин: %d из %d\nКнопка модели — спавн её в ряд рядом\nУбрать — последняя машина · Ряд — расставить всех\nРельеф — привязка машин к полу/столу: вкл/выкл" % [car_slots.size(), MAX_CARS]
+		hint_label.text = "Гараж · машин: %d из %d\nКнопка модели — спавн её в ряд рядом\nУбрать — последняя машина · Ряд — расставить всех" % [car_slots.size(), MAX_CARS]
 	elif menu_open:
 		var detached_line := "\nМеню в мире — граб за руку: поворот+сдвиг; триггер: сдвиг" if menu_detached else ""
 		var feats: PackedStringArray = []
@@ -800,18 +727,17 @@ func _update_hint() -> void:
 		if turntable_on:
 			feats.append("поворотный стол")
 		if physics_mode:
-			feats.append("физика")
+			feats.append("гравитация")
 		var feat_line := ("\nАктивно: " + ", ".join(feats)) if not feats.is_empty() else ""
 		var ab_line := ""
 		if not ab_a.is_empty() and ab_b.is_empty():
 			ab_line = "\nA/B: цвет A записан — выбери второй и нажми A/B"
 		elif not ab_a.is_empty():
 			ab_line = "\nA/B: показан цвет %s — нажми для переключения" % ("B" if ab_show_b else "A")
-		var room_line := ("\n" + room_scan_status) if room_scan_status != "" else ""
-		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line, room_line]
+		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
 	else:
 		var multi_line := "\nНад каждой машиной — панель: граб за фон — двигать, клик триггером — выбрать" if car_slots.size() > 1 else ""
-		var physics_line := "\nФизика: триггер — взять машину, отпусти — упадёт" if physics_mode else ""
+		var physics_line := "\nГравитация: хват — взять машину, отпусти — упадёт" if physics_mode else ""
 		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину рукой · одна рука — крутить · два хвата на машине — размер%s%s" % [car_name, scale_labels[scale_index], multi_line, physics_line]
 
 
@@ -853,6 +779,8 @@ func _update_grab() -> void:
 				_select_slot(slot)
 			var root: Node3D = slot.get("root")
 			if root != null:
+				slot["falling"] = false
+				slot["fall_vel_y"] = 0.0
 				grab_offsets[side] = {
 					"slot": slot,
 					"ctrl_tf": controller.global_transform,
@@ -894,7 +822,6 @@ func _update_grab() -> void:
 
 
 func _clear_grabs() -> void:
-	_release_all_physics_holds()
 	grab_offsets.clear()
 	two_hand_grab.clear()
 	grip_press_pos.clear()
@@ -910,29 +837,22 @@ func _set_physics_mode(enabled: bool) -> void:
 		_update_feature_labels()
 		physics_mode = true
 		_clear_grabs()
+		# Turning physics on must drop every car that is currently hanging in
+		# the air; cars already standing on a surface settle immediately.
+		for slot in car_slots:
+			_start_car_falling(slot)
 	else:
-		_release_all_physics_holds()
 		physics_mode = false
 		for slot in car_slots:
 			slot["falling"] = false
 			slot["fall_vel_y"] = 0.0
-			var slot_root: Node3D = slot.get("root")
-			if slot_root != null:
-				var surface_y := _surface_height_at(slot_root.global_position.x, slot_root.global_position.z, floor_y)
-				var yaw := _yaw_from_basis(slot_root.global_transform.basis)
-				var sc := slot_root.scale
-				slot_root.global_transform = Transform3D(
-					Basis(Vector3.UP, yaw).scaled(sc),
-					Vector3(slot_root.global_position.x, surface_y, slot_root.global_position.z)
-				)
-		_apply_floor_snap_clamp()
 	_update_physics_label()
 	_update_hint()
 
 
 func _update_physics_label() -> void:
 	if physics_toggle_label != null:
-		physics_toggle_label.text = "Физика: вкл" if physics_mode else "Физика: выкл"
+		physics_toggle_label.text = "Гравитация: вкл" if physics_mode else "Гравитация: выкл"
 
 
 func _cycle_car_plates() -> void:
@@ -964,79 +884,6 @@ func _yaw_from_basis(basis: Basis) -> float:
 	return atan2(-x_axis.z, x_axis.x)
 
 
-func _update_physics_grab() -> void:
-	if desktop_preview or drive_mode or menu_open or calibration_mode:
-		_release_all_physics_holds()
-		return
-	for side in ["left", "right"]:
-		var controller: XRController3D = left_controller if side == "left" else right_controller
-		var ray: RayCast3D = left_ray if side == "left" else right_ray
-		if controller == null:
-			continue
-		var trigger_down := controller.get_float("trigger") > 0.5
-		if trigger_down and not physics_holds.has(side):
-			var slot := _nearest_slot_to_hand(controller.global_position)
-			if slot.is_empty() and ray != null and ray.is_colliding():
-				var col: Object = ray.get_collider()
-				if _panel_slot_for_collider(col).is_empty():
-					slot = _find_slot_for_collider(col)
-			if slot.is_empty():
-				continue
-			var already_held := false
-			for other in physics_holds.values():
-				if (other as Dictionary).get("slot") == slot:
-					already_held = true
-					break
-			if already_held:
-				continue
-			if slot != selected_slot:
-				_select_slot(slot)
-			var hold_root: Node3D = slot.get("root")
-			if hold_root == null:
-				continue
-			slot["falling"] = false
-			slot["fall_vel_y"] = 0.0
-			physics_holds[side] = {
-				"slot": slot,
-				"ctrl_tf": controller.global_transform,
-				"car_tf": hold_root.global_transform,
-			}
-		elif not trigger_down and physics_holds.has(side):
-			_release_physics_hold(side)
-	for side in ["left", "right"]:
-		if not physics_holds.has(side):
-			continue
-		var ctrl: XRController3D = left_controller if side == "left" else right_controller
-		var hold: Dictionary = physics_holds[side]
-		var root: Node3D = hold["slot"].get("root")
-		if ctrl == null or root == null or ctrl.get_float("trigger") <= 0.5:
-			continue
-		var delta := ctrl.global_transform * (hold["ctrl_tf"] as Transform3D).inverse()
-		root.global_transform = delta * (hold["car_tf"] as Transform3D)
-
-
-func _release_physics_hold(side: String) -> void:
-	if not physics_holds.has(side):
-		return
-	var hold: Dictionary = physics_holds[side]
-	physics_holds.erase(side)
-	var slot: Dictionary = hold["slot"]
-	for other in physics_holds.values():
-		if (other as Dictionary).get("slot") == slot:
-			return
-	var root: Node3D = slot.get("root")
-	if root == null:
-		return
-	slot["falling"] = true
-	slot["fall_vel_y"] = 0.0
-	slot["upright_basis"] = Basis(Vector3.UP, _yaw_from_basis(root.global_transform.basis))
-
-
-func _release_all_physics_holds() -> void:
-	for side in physics_holds.keys():
-		_release_physics_hold(str(side))
-
-
 func _update_falling(delta: float) -> void:
 	for slot in car_slots:
 		if not bool(slot.get("falling", false)):
@@ -1048,7 +895,7 @@ func _update_falling(delta: float) -> void:
 		var vy := float(slot.get("fall_vel_y", 0.0)) - 9.8 * delta
 		var pos := root.global_position
 		pos.y += vy * delta
-		var surface_y := _surface_height_at(pos.x, pos.z, floor_y)
+		var surface_y := floor_y
 		var target_basis: Basis = slot.get("upright_basis", Basis.IDENTITY)
 		var current_rot := root.global_transform.basis.orthonormalized()
 		var new_rot := current_rot.slerp(target_basis, clampf(delta * 6.0, 0.0, 1.0))
@@ -1080,20 +927,25 @@ func _nearest_slot_to_hand(pos: Vector3) -> Dictionary:
 		var st := slot["state"] as Dictionary
 		var sc := float(scale_factors[int(st.get("scale_index", 0))]) * float(st.get("hand_scale", 1.0))
 		var len := float(slot.get("length", 4.5)) * sc
+		var width := float(slot.get("model_width", 2.0)) * float(slot.get("fit_scale", 1.0)) * sc
+		var height := float(slot.get("roof_y", 1.4)) * sc
 		var local := (root.global_transform as Transform3D).affine_inverse() * pos
-		var half := Vector3(len * 0.5, 0.8 * sc, len * 0.22)
+		var half := Vector3(width * 0.5, height * 0.5, len * 0.5)
 		var offset := Vector3(
 			maxf(absf(local.x) - half.x, 0.0),
-			maxf(absf(local.y - 0.8 * sc) - half.y, 0.0),
+			maxf(absf(local.y - height * 0.5) - half.y, 0.0),
 			maxf(absf(local.z) - half.z, 0.0))
 		var d := offset.length()
-		if d < HAND_GRAB_MARGIN and d < best_dist:
+		if d < HAND_GRAB_MARGIN * sc and d < best_dist:
 			best_dist = d
 			best = slot
 	return best
 
 
 func _release_hand_grab(side: String) -> void:
+	var released_slot: Dictionary = {}
+	if grab_offsets.has(side):
+		released_slot = (grab_offsets[side] as Dictionary).get("slot", {})
 	grab_offsets.erase(side)
 	grip_press_pos.erase(side)
 	if grab_offsets.has("left") and grab_offsets.has("right") \
@@ -1111,6 +963,23 @@ func _release_hand_grab(side: String) -> void:
 		if ctrl != null and root != null:
 			hold["ctrl_tf"] = ctrl.global_transform
 			hold["car_tf"] = root.global_transform
+	if physics_mode and not released_slot.is_empty():
+		var still_held := false
+		for hold2 in grab_offsets.values():
+			if (hold2 as Dictionary).get("slot") == released_slot:
+				still_held = true
+				break
+		if not still_held:
+			_start_car_falling(released_slot)
+
+
+func _start_car_falling(slot: Dictionary) -> void:
+	var root: Node3D = slot.get("root")
+	if root == null:
+		return
+	slot["falling"] = true
+	slot["fall_vel_y"] = 0.0
+	slot["upright_basis"] = Basis(Vector3.UP, _yaw_from_basis(root.global_transform.basis))
 
 
 func _start_two_hand_scale() -> void:
@@ -1433,7 +1302,7 @@ func _build_palette() -> void:
 	palette_root.position = menu_anchor
 	camera.add_child(palette_root)
 
-	_add_pegboard_panel(palette_root, Vector2(1.0, 0.40), -0.05, menu_buttons)
+	_add_pegboard_panel(palette_root, Vector2(1.06, 0.46), -0.05, menu_buttons)
 
 	# Active cars row: one button per car currently in the row, so the menu can
 	# switch the active car while the name plates hide behind the GUI.
@@ -1497,7 +1366,7 @@ func _build_palette() -> void:
 	var nav_x := -(nav_w * float(nav_defs.size()) + nav_gap * float(nav_defs.size() - 1)) * 0.5 + nav_w * 0.5
 	for nd in nav_defs:
 		var nav_button := _make_ui_button(str(nd["name"]), Vector2(nav_w, 0.045), Color(0.15, 0.22, 0.3, 1.0))
-		nav_button.position = Vector3(nav_x, -0.07, 0.0)
+		nav_button.position = Vector3(nav_x, -0.075, 0.0)
 		var nav_label := _add_button_label(nav_button, str(nd["text"]), 20)
 		if str(nd["name"]) == "DataOpen":
 			data_button_label = nav_label
@@ -1507,8 +1376,7 @@ func _build_palette() -> void:
 
 	# Action buttons: floor calibration, start, reset, close.
 	var actions: Array = [
-		{"name": "ScanRoom", "text": "Сканировать", "w": 0.16},
-		{"name": "PhysicsToggle", "text": "Физика: выкл", "w": 0.17},
+		{"name": "PhysicsToggle", "text": "Гравитация: выкл", "w": 0.20},
 		{"name": "CalibOpen", "text": "Калибровка", "w": 0.15},
 		{"name": "StartStop", "text": "Старт", "w": 0.085},
 		{"name": "ResetCar", "text": "Сброс", "w": 0.085},
@@ -1533,14 +1401,14 @@ func _build_palette() -> void:
 
 	# Detach the menu from the view, or pin it back to the view.
 	menu_pin_button = _make_ui_button("MenuPin", Vector2(0.24, 0.04), Color(0.15, 0.27, 0.22, 1.0))
-	menu_pin_button.position = Vector3(-0.26, -0.195, 0.0)
+	menu_pin_button.position = Vector3(-0.26, -0.215, 0.0)
 	menu_pin_label = _add_button_label(menu_pin_button, "Открепить", 20)
 	palette_root.add_child(menu_pin_button)
 	menu_buttons.append(menu_pin_button)
 
 	# Developer credit / contact button (opens Telegram).
 	var dev_button := _make_ui_button("DeveloperTelegram", Vector2(0.40, 0.04), Color(0.10, 0.17, 0.26, 1.0))
-	dev_button.position = Vector3(0.16, -0.195, 0.0)
+	dev_button.position = Vector3(0.16, -0.215, 0.0)
 	_add_button_label(dev_button, "Разработчик: Телеграмм " + DEVELOPER_TELEGRAM, 20)
 	palette_root.add_child(dev_button)
 	menu_buttons.append(dev_button)
@@ -1560,7 +1428,7 @@ func _build_spawn_ui() -> void:
 	spawn_root.position = menu_anchor
 	camera.add_child(spawn_root)
 
-	_add_pegboard_panel(spawn_root, Vector2(1.0, 0.30), -0.045, spawn_buttons)
+	_add_pegboard_panel(spawn_root, Vector2(1.06, 0.30), -0.045, spawn_buttons)
 	_make_ui_label(spawn_root, "Гараж", 26, Vector3(0.0, 0.075, 0.006), 0.0007, Color(1, 1, 1, 0.95))
 
 	# One spawn button per model: tapping adds that car to the row.
@@ -1580,7 +1448,6 @@ func _build_spawn_ui() -> void:
 	var gar_defs: Array = [
 		{"name": "GarageRemove", "text": "Убрать", "w": 0.16},
 		{"name": "GarageRow", "text": "Ряд", "w": 0.16},
-		{"name": "GarageFloor", "text": "Рельеф: вкл", "w": 0.22},
 		{"name": "GarageBack", "text": "Назад", "w": 0.16},
 	]
 	var gar_gap := 0.014
@@ -1592,13 +1459,10 @@ func _build_spawn_ui() -> void:
 		var gw := float(gd["w"])
 		var gbutton := _make_ui_button(str(gd["name"]), Vector2(gw, 0.045), Color(0.14, 0.16, 0.2, 1.0))
 		gbutton.position = Vector3(gar_x + gw * 0.5, -0.05, 0.0)
-		var glabel := _add_button_label(gbutton, str(gd["text"]), 18)
-		if str(gd["name"]) == "GarageFloor":
-			garage_floor_label = glabel
+		_add_button_label(gbutton, str(gd["text"]), 18)
 		spawn_root.add_child(gbutton)
 		spawn_buttons.append(gbutton)
 		gar_x += gw + gar_gap
-	_update_garage_ui()
 
 
 func _build_paint_ui() -> void:
@@ -1607,9 +1471,9 @@ func _build_paint_ui() -> void:
 	paint_root.position = menu_anchor + Vector3(0.0, 0.01, 0.0)
 	camera.add_child(paint_root)
 
-	_add_pegboard_panel(paint_root, Vector2(0.92, 0.70), -0.095, paint_buttons)
+	_add_pegboard_panel(paint_root, Vector2(1.06, 0.92), -0.105, paint_buttons)
 
-	_make_ui_label(paint_root, "Цвет и покрытие", 28, Vector3(0.0, 0.228, 0.006), 0.0007, Color(1, 1, 1, 0.95))
+	_make_ui_label(paint_root, "Цвет и покрытие", 28, Vector3(0.0, 0.31, 0.006), 0.0007, Color(1, 1, 1, 0.95))
 
 	# Quick colour swatches (moved from the main page).
 	var swatch_w := 0.045
@@ -1620,20 +1484,20 @@ func _build_paint_ui() -> void:
 	for i in range(colors.size()):
 		var color_i: Color = colors[i]
 		var swatch_button := _make_ui_button("Color_%d" % i, Vector2(swatch_w, swatch_h), color_i)
-		swatch_button.position = Vector3(swatch_x0 + float(i) * (swatch_w + swatch_gap), 0.19, 0.0)
+		swatch_button.position = Vector3(swatch_x0 + float(i) * (swatch_w + swatch_gap), 0.255, 0.0)
 		paint_root.add_child(swatch_button)
 		swatch_buttons.append(swatch_button)
 		paint_buttons.append(swatch_button)
 	swatch_highlight = _make_highlight(Vector3(swatch_w + 0.012, swatch_h + 0.012, 0.002), paint_root)
 
-	paint_name_label = _make_ui_label(paint_root, "Пресет", 22, Vector3(0.24, 0.05, 0.006), 0.00065, Color(1, 1, 1, 0.95))
+	paint_name_label = _make_ui_label(paint_root, "Пресет", 22, Vector3(0.24, 0.205, 0.006), 0.00065, Color(1, 1, 1, 0.95))
 
 	var preview_border := MeshInstance3D.new()
 	var border_box := BoxMesh.new()
 	border_box.size = Vector3(0.185, 0.095, 0.004)
 	preview_border.mesh = border_box
 	preview_border.material_override = _make_ui_material(Color(0.85, 0.87, 0.9, 1.0), false)
-	preview_border.position = Vector3(0.24, 0.115, 0.002)
+	preview_border.position = Vector3(0.24, 0.135, 0.002)
 	paint_root.add_child(preview_border)
 
 	var preview := MeshInstance3D.new()
@@ -1642,7 +1506,7 @@ func _build_paint_ui() -> void:
 	preview.mesh = preview_box
 	paint_color_preview_mat = _make_ui_material(Color.WHITE, false)
 	preview.material_override = paint_color_preview_mat
-	preview.position = Vector3(0.24, 0.115, 0.006)
+	preview.position = Vector3(0.24, 0.135, 0.006)
 	paint_root.add_child(preview)
 
 	var wheel := Node3D.new()
@@ -1735,7 +1599,7 @@ void fragment() {
 	paint_root.add_child(paint_value_marker)
 
 	# Saturation row (moved from the main page).
-	_make_ui_label(paint_root, "Насыщенность", 18, Vector3(0.0, -0.062, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	_make_ui_label(paint_root, "Насыщенность", 18, Vector3(0.0, -0.055, 0.006), 0.00055, Color(1, 1, 1, 0.85))
 	var sat_btn_w := 0.09
 	var sat_btn_h := 0.045
 	var sat_gap := 0.012
@@ -1750,6 +1614,7 @@ void fragment() {
 		paint_buttons.append(sat_button)
 	sat_highlight = _make_highlight(Vector3(sat_btn_w + 0.012, sat_btn_h + 0.012, 0.002), paint_root)
 
+	_make_ui_label(paint_root, "Покрытие", 18, Vector3(0.0, -0.145, 0.006), 0.00055, Color(1, 1, 1, 0.85))
 	var finish_w := 0.12
 	var finish_h := 0.04
 	var finish_gap := 0.01
@@ -1757,13 +1622,14 @@ void fragment() {
 	var finish_x0 := -finish_total * 0.5 + finish_w * 0.5
 	for i in range(finish_labels.size()):
 		var button := _make_ui_button("PaintFinish_%d" % i, Vector2(finish_w, finish_h), Color(0.14, 0.16, 0.2, 1.0))
-		button.position = Vector3(finish_x0 + float(i) * (finish_w + finish_gap), -0.15, 0.0)
+		button.position = Vector3(finish_x0 + float(i) * (finish_w + finish_gap), -0.185, 0.0)
 		_add_button_label(button, str(finish_labels[i]), 20)
 		paint_root.add_child(button)
 		paint_finish_buttons.append(button)
 		paint_buttons.append(button)
 	paint_finish_highlight = _make_highlight(Vector3(finish_w + 0.008, 0.052, 0.002), paint_root)
 
+	_make_ui_label(paint_root, "Пресеты", 18, Vector3(0.0, -0.24, 0.006), 0.00055, Color(1, 1, 1, 0.85))
 	var preset_w := 0.14
 	var preset_h := 0.04
 	var preset_gap := 0.012
@@ -1773,7 +1639,7 @@ void fragment() {
 		var preset: Dictionary = paint_presets[i]
 		var preset_color: Color = preset["color"]
 		var button := _make_ui_button("PaintPreset_%d" % i, Vector2(preset_w, preset_h), preset_color)
-		button.position = Vector3(preset_x0 + float(i) * (preset_w + preset_gap), -0.21, 0.0)
+		button.position = Vector3(preset_x0 + float(i) * (preset_w + preset_gap), -0.28, 0.0)
 		var preset_label := _add_button_label(button, str(preset["name"]), 18)
 		if preset_color.get_luminance() > 0.52:
 			preset_label.modulate = Color(0.05, 0.05, 0.06, 1.0)
@@ -1782,7 +1648,7 @@ void fragment() {
 		paint_buttons.append(button)
 
 	# Full-look packages: colour + finish + tint + chrome + headlights at once.
-	_make_ui_label(paint_root, "Комплекты", 18, Vector3(0.0, -0.25, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	_make_ui_label(paint_root, "Комплекты", 18, Vector3(0.0, -0.335, 0.006), 0.00055, Color(1, 1, 1, 0.85))
 	var pack_w := 0.155
 	var pack_h := 0.04
 	var pack_gap := 0.012
@@ -1791,13 +1657,13 @@ void fragment() {
 	for i in range(paint_packages.size()):
 		var pack: Dictionary = paint_packages[i]
 		var pack_button := _make_ui_button("Pack_%d" % i, Vector2(pack_w, pack_h), Color(0.14, 0.16, 0.2, 1.0))
-		pack_button.position = Vector3(pack_x0 + float(i) * (pack_w + pack_gap), -0.28, 0.0)
+		pack_button.position = Vector3(pack_x0 + float(i) * (pack_w + pack_gap), -0.375, 0.0)
 		_add_button_label(pack_button, str(pack["name"]), 18)
 		paint_root.add_child(pack_button)
 		paint_buttons.append(pack_button)
 
 	# Interior trim presets: leather and interior plastics recoloured at once.
-	_make_ui_label(paint_root, "Салон", 18, Vector3(0.0, -0.32, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	_make_ui_label(paint_root, "Салон", 18, Vector3(0.0, -0.43, 0.006), 0.00055, Color(1, 1, 1, 0.85))
 	var int_w := 0.15
 	var int_h := 0.04
 	var int_gap := 0.012
@@ -1805,19 +1671,19 @@ void fragment() {
 	var int_x0 := -int_total * 0.5 + int_w * 0.5
 	for i in range(interior_presets.size()):
 		var int_button := _make_ui_button("InteriorPreset_%d" % i, Vector2(int_w, int_h), Color(0.14, 0.16, 0.2, 1.0))
-		int_button.position = Vector3(int_x0 + float(i) * (int_w + int_gap), -0.35, 0.0)
+		int_button.position = Vector3(int_x0 + float(i) * (int_w + int_gap), -0.47, 0.0)
 		_add_button_label(int_button, str(interior_presets[i]["name"]), 18)
 		paint_root.add_child(int_button)
 		paint_buttons.append(int_button)
 
 	var back_button := _make_ui_button("PaintBack", Vector2(0.15, 0.04), Color(0.14, 0.16, 0.2, 1.0))
-	back_button.position = Vector3(-0.13, -0.41, 0.0)
+	back_button.position = Vector3(-0.13, -0.525, 0.0)
 	_add_button_label(back_button, "Назад", 22)
 	paint_root.add_child(back_button)
 	paint_buttons.append(back_button)
 
 	var reset_button := _make_ui_button("PaintReset", Vector2(0.15, 0.04), Color(0.14, 0.16, 0.2, 1.0))
-	reset_button.position = Vector3(0.13, -0.41, 0.0)
+	reset_button.position = Vector3(0.13, -0.525, 0.0)
 	_add_button_label(reset_button, "Сброс", 22)
 	paint_root.add_child(reset_button)
 	paint_buttons.append(reset_button)
@@ -1870,7 +1736,7 @@ func _build_features_ui() -> void:
 	feat_root.position = menu_anchor
 	camera.add_child(feat_root)
 
-	_add_pegboard_panel(feat_root, Vector2(0.78, 0.20), 0.0, feat_buttons)
+	_add_pegboard_panel(feat_root, Vector2(0.96, 0.22), 0.0, feat_buttons)
 	_make_ui_label(feat_root, "Фичи", 24, Vector3(0.0, 0.075, 0.006), 0.00065, Color(1, 1, 1, 0.95))
 
 	# Appearance extras: headlights, tint, chrome delete, env brightness,
@@ -2267,9 +2133,7 @@ func _click_ray(ray: RayCast3D) -> void:
 			_select_slot(panel_slot)
 		return
 	var collider_name := str(collider.name)
-	if collider_name == "ScanRoom":
-		_request_room_scan()
-	elif collider_name == "PhysicsToggle":
+	if collider_name == "PhysicsToggle":
 		_set_physics_mode(not physics_mode)
 	elif collider_name == "CalibConfirm":
 		_confirm_floor()
@@ -2321,8 +2185,6 @@ func _click_ray(ray: RayCast3D) -> void:
 		_remove_last_car()
 	elif collider_name == "GarageRow":
 		_reset_all_cars()
-	elif collider_name == "GarageFloor":
-		_toggle_floor_snap()
 	elif collider_name == "TuneOpen":
 		_open_tuning()
 	elif collider_name == "PaintReset":
@@ -2736,9 +2598,13 @@ func _set_menu_detached(detached: bool) -> void:
 			menu_world_anchor = Node3D.new()
 			menu_world_anchor.name = "MenuWorldAnchor"
 			add_child(menu_world_anchor)
-		if palette_root != null:
-			# Anchor sits at the panel centre so dragging moves the whole GUI.
-			menu_world_anchor.global_transform = palette_root.global_transform
+		# Detaching returns the menu to its place in front of the viewer, not
+		# to wherever the wrist was holding it. _menu_eye_anchor retries once
+		# the head pose is valid.
+		if camera != null:
+			menu_world_anchor.global_transform = camera.global_transform \
+				* Transform3D(Basis.IDENTITY, menu_anchor)
+		menu_eye_anchor_pending = true
 		for entry in _menu_roots():
 			var node: Node3D = entry["node"]
 			if node != null and node.get_parent() != menu_world_anchor:
@@ -2748,6 +2614,7 @@ func _set_menu_detached(detached: bool) -> void:
 		# Attached: the anchor rides above the left wrist; _update_menu_wrist_anchor
 		# moves it every frame, so the roots stay parented to the anchor.
 		menu_detached = false
+		menu_eye_anchor_pending = false
 	_update_menu_pin_label()
 	_update_hint()
 
@@ -3288,43 +3155,12 @@ func _place_pending_cars() -> void:
 
 func _open_garage() -> void:
 	menu_mode = "garage"
-	_update_garage_ui()
 	_apply_menu_view()
 
 
 func _garage_back() -> void:
 	menu_mode = "main"
 	_apply_menu_view()
-
-
-func _toggle_floor_snap() -> void:
-	floor_snap_on = not floor_snap_on
-	if floor_snap_on:
-		for slot in car_slots:
-			var slot_root: Node3D = slot.get("root")
-			if slot_root != null:
-				slot_root.global_position.y = floor_y
-	_update_garage_ui()
-	_update_hint()
-
-
-# With floor snap on, a car stands on the calibrated floor: grabbing, two-hand
-# lifting and driving must not raise it off the floor, so Y is clamped back
-# every frame while the toggle is on.
-func _apply_floor_snap_clamp() -> void:
-	if not floor_snap_on or physics_mode:
-		return
-	for slot in car_slots:
-		var slot_root: Node3D = slot.get("root")
-		if slot_root != null:
-			var surface_y := _surface_height_at(slot_root.global_position.x, slot_root.global_position.z, floor_y)
-			slot["surface_y"] = surface_y
-			slot_root.global_position.y = surface_y
-
-
-func _update_garage_ui() -> void:
-	if garage_floor_label != null:
-		garage_floor_label.text = "Рельеф: %s" % ("вкл" if floor_snap_on else "выкл")
 
 
 func _layout_action_buttons() -> void:
@@ -3346,7 +3182,7 @@ func _layout_action_buttons() -> void:
 			continue
 		var w := float(a["width"])
 		b.position.x = x + w * 0.5
-		b.position.y = -0.105
+		b.position.y = -0.145
 		x += w + gap
 
 
@@ -4310,8 +4146,6 @@ func _spawn_car(index: int) -> void:
 	car_slots.append(slot)
 	var row_index := car_slots.size() - 1
 	var y := floor_y
-	if not floor_snap_on and row_index > 0:
-		y = float((car_slots[row_index - 1]["root"] as Node3D).global_position.y)
 	_place_slot_in_row(slot, row_index, y)
 	_update_panel_selection()
 	_update_active_car_row()
@@ -4580,9 +4414,7 @@ func _place_slot_in_row(slot: Dictionary, row_index: int, y_keep := -999.0) -> v
 	for i in range(row_index):
 		cum += _slot_row_half_width(car_slots[i]) + _slot_row_half_width(car_slots[i + 1]) + row_gap
 	var base := spawn_row_origin + spawn_row_forward * row_dist + spawn_row_right * cum
-	var y := floor_y
-	if not floor_snap_on:
-		y = y_keep if y_keep > -900.0 else float(root.global_position.y)
+	var y := y_keep if y_keep > -900.0 else floor_y
 	root.global_position = Vector3(base.x, y, base.z)
 	root.rotation = Vector3(0.0, spawn_row_yaw, 0.0)
 	root.visible = true
@@ -5025,21 +4857,18 @@ func _process(delta: float) -> void:
 	if car_root == null:
 		# Nothing bound: only grip-press selection runs, so a car can be
 		# picked up again without aiming at a plate or body part first.
+		_update_grab()
 		if physics_mode:
-			_update_physics_grab()
 			_update_falling(delta)
-		else:
-			_update_grab()
 		return
 	if not car_root.visible:
 		return
 
 	if physics_mode:
-		_update_physics_grab()
+		_update_grab()
 		_update_falling(delta)
 	else:
 		_update_grab()
-		_apply_floor_snap_clamp()
 
 	if turntable_on and not physics_mode and not drive_mode and grab_offsets.is_empty():
 		for slot in car_slots:
@@ -5049,10 +4878,9 @@ func _process(delta: float) -> void:
 
 	if drive_mode:
 		_update_drive(delta)
-		_apply_floor_snap_clamp()
 		return
 
-	if not desktop_preview and not physics_mode and grab_offsets.is_empty():
+	if not desktop_preview and grab_offsets.is_empty():
 		var lv := left_controller.get_vector2("primary")
 		if lv.length() > 0.15:
 			var cam_basis := camera.global_transform.basis
@@ -5101,10 +4929,6 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 		else:
 			_place_pending_cars()
 	elif button_name == "trigger_click":
-		if physics_mode and not menu_open:
-			# In physics mode the trigger picks a car up and dropping it
-			# releases it; it is not a click on a door or body part.
-			return
 		if side == "right":
 			_click_ray(right_ray)
 		else:
@@ -5207,7 +5031,7 @@ func _update_car_shadows() -> void:
 			x_axis = x_axis.normalized()
 			yaw = atan2(-x_axis.z, x_axis.x)
 		var car_scale := car_basis.get_scale().x
-		var surface_y := _surface_height_at(root.global_position.x, root.global_position.z, floor_y)
+		var surface_y := floor_y
 		slot["surface_y"] = surface_y
 		var shadow_basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -PI * 0.5)
 		shadow.global_transform = Transform3D(

@@ -26,7 +26,3 @@ openxr/foveation_with_subsampled_images=false
 openxr/extensions/meta/render_model=true
 openxr/extensions/meta/passthrough=true
 openxr/extensions/meta/passthrough.pico=false
-openxr/extensions/meta/scene_api=true
-openxr/extensions/meta/scene_api.pico=false
-openxr/extensions/meta/anchor_api=true
-openxr/extensions/meta/anchor_api.pico=false
