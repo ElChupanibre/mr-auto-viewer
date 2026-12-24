@@ -224,12 +224,10 @@ const MAX_WHEEL_STEER_ANGLE := 0.55
 const RACE_ENGINE_FORCE := 2.8
 const RACE_REVERSE_FORCE := 1.8
 const RACE_BRAKE_FORCE := 1.0
-const RACE_HANDBRAKE_FORCE := 2.5
+const RACE_HANDBRAKE_FORCE := 0.01
 const RACE_FORWARD_REVERSE_BRAKE_MULT := 1.8
-const RACE_HANDBRAKE_ENGINE_MULT := 2.4
-const RACE_DONUT_FORCE := 8.0
-const RACE_DONUT_TORQUE := 1.20
-const RACE_COCKPIT_AUDIO_DB := -5.0
+
+
 const RACE_STEER_ANGLE := 0.52
 const RACE_STEER_RATE := 2.0
 const RACE_GRIP_FRONT := 5.5
@@ -776,9 +774,6 @@ func _preview_start_drive(show_menu: bool = false) -> void:
 		await get_tree().process_frame
 		frames += 1
 	_start_drive()
-	if preview_no_cockpit:
-		cockpit_view = false
-		_update_cockpit_camera(0.0)
 	if show_menu:
 		_set_menu_open(true)
 
@@ -824,8 +819,7 @@ func _update_hint() -> void:
 	if drive_mode and not menu_open:
 		var kmh := int(round(abs(drive_speed) * 3.6))
 		var race_env := "VR-комната" if vr_room_enabled else "AR-пол"
-		var view_name := "кабина" if cockpit_view else "снаружи"
-		hint_label.text = "Заезд 1:10 · %s · %d км/ч · вид: %s\nГаз — верхний курок справа · тормоз/реверс — нижний курок справа\nРучник (передние) — нижний курок слева · руль — правый стик\nВид — A слева · меню — левый стик" % [race_env, kmh, view_name]
+		hint_label.text = "Заезд 1:10 · %s · %d км/ч\nГаз — верхний курок справа · тормоз/реверс — нижний курок справа\nРучник (передние) — нижний курок слева · руль — правый стик · меню — левый стик" % [race_env, kmh]
 		return
 	var car_name := ""
 	if car_index >= 0 and car_index < cars.size():
@@ -4109,9 +4103,6 @@ func _start_drive() -> void:
 	race_saved_scale_index = scale_index
 	race_saved_hand_scale = hand_scale
 	race_saved_transform = car_root.global_transform
-	_save_race_player_view()
-	cockpit_view = true
-	cockpit_camera_active = false
 	race_hidden_slots.clear()
 	for slot in car_slots:
 		var other_root: Node3D = slot.get("root")
@@ -4147,28 +4138,18 @@ func _start_drive() -> void:
 		_ensure_race_props()
 	_place_race_car_start()
 	_create_race_body()
-	_ensure_cockpit_wheel()
-	if desktop_preview and preview_hide_cockpit_wheel:
-		_remove_cockpit_wheel()
-	if desktop_preview and not preview_hide_body_material.is_empty():
-		_preview_hide_body_material(preview_hide_body_material)
 	_ensure_engine_audio()
 	if engine_player != null:
 		engine_player.global_position = car_root.global_position + Vector3.UP * 0.10
 		engine_player.pitch_scale = ENGINE_PITCH_IDLE + engine_rev * ENGINE_PITCH_RANGE
-		engine_player.volume_db = -19.0 + engine_rev * 10.0 + (RACE_COCKPIT_AUDIO_DB if cockpit_camera_active else 0.0)
+		engine_player.volume_db = -19.0 + engine_rev * 10.0
 		engine_player.play()
-	_update_cockpit_camera(0.0)
 	_update_start_button_label()
 	_update_hint()
 
 
 func _stop_drive(exit_vr: bool = true) -> void:
 	var was_driving := drive_mode
-	_restore_race_player_view()
-	race_origin_saved = false
-	cockpit_camera_active = false
-	_remove_cockpit_wheel()
 	drive_mode = false
 	engine_running = false
 	drive_speed = 0.0
@@ -4761,30 +4742,25 @@ func _update_drive(delta: float) -> void:
 	var steer_target := -steer * RACE_STEER_ANGLE if controls_enabled else 0.0
 	race_steer_current = move_toward(race_steer_current, steer_target, RACE_STEER_RATE * delta)
 	race_body.steering = race_steer_current
-	# Rear grip drops as the steering input grows (and further on the handbrake),
-	# so a sharp turn carries the tail out a little instead of railing the car.
+	# Rear grip drops as the steering input grows so a sharp turn carries the
+	# tail out a little instead of railing the car.
 	var rear_grip := RACE_GRIP_REAR * lerpf(1.0, 0.55, clampf(absf(steer), 0.0, 1.0))
-	if handbrake_active:
-		rear_grip *= 0.80
-	# A locked front tire with normal grip anchors the car and kills the donut.
-	# Let the locked fronts slide while the rear axle drives.
-	var front_grip := RACE_GRIP_FRONT * (0.18 if handbrake_active else 1.0)
 	for wheel in race_wheels:
 		wheel.engine_force = 0.0
 		wheel.brake = 0.0
-		wheel.wheel_friction_slip = front_grip if wheel.use_as_steering else rear_grip
+		wheel.wheel_friction_slip = RACE_GRIP_FRONT if wheel.use_as_steering else rear_grip
 	if controls_enabled:
 		if handbrake_active:
-			# Handbrake locks the FRONT pair; throttle still drives the rear
-			# wheels. Holding handbrake + throttle + steering lets the car
-			# pivot around the locked front axle like a donut/drift toy.
+			# Handbrake only locks the front pair. The rear axle keeps its
+			# normal grip and the throttle still drives it; tyre slip and the
+			# resulting yaw are left to the physics.
 			for wheel in race_wheels:
 				if wheel.use_as_steering:
 					wheel.brake = RACE_HANDBRAKE_FORCE
 			if throttle > 0.05:
 				for wheel in race_wheels:
 					if wheel.use_as_traction:
-						wheel.engine_force = -RACE_ENGINE_FORCE * throttle * RACE_HANDBRAKE_ENGINE_MULT
+						wheel.engine_force = -RACE_ENGINE_FORCE * throttle
 		elif throttle > 0.05:
 			for wheel in race_wheels:
 				if wheel.use_as_traction:
@@ -4809,13 +4785,6 @@ func _update_drive(delta: float) -> void:
 		for wheel in race_wheels:
 			wheel.brake = RACE_BRAKE_FORCE
 
-	if controls_enabled and handbrake_active and throttle > 0.05:
-		# Arcade donut assist: the front axle is locked, so push the rear and
-		# add a steering-proportional yaw impulse. This is deliberately a little
-		# toy-like (GTA) but makes handbrake + gas + steering rotate the car.
-		race_body.apply_central_force(-raw_body_xf.basis.z * RACE_DONUT_FORCE * throttle)
-		var turn := race_steer_current / RACE_STEER_ANGLE
-		race_body.apply_torque(Vector3.UP * turn * RACE_DONUT_TORQUE * throttle)
 	if preview_race_log and race_wheels.size() >= 4:
 		print("WHEELS f0=", race_wheels[0].engine_force, "/", race_wheels[0].brake,
 			" r0=", race_wheels[2].engine_force, "/", race_wheels[2].brake,
@@ -4840,7 +4809,7 @@ func _update_drive(delta: float) -> void:
 		if engine_player != null:
 			engine_player.global_position = car_root.global_position + Vector3.UP * 0.10
 			var pitch := ENGINE_PITCH_IDLE + engine_rev * ENGINE_PITCH_RANGE
-			var vol := -19.0 + engine_rev * 10.0 + throttle * 2.0 + (RACE_COCKPIT_AUDIO_DB if cockpit_camera_active else 0.0)
+			var vol := -19.0 + engine_rev * 10.0 + throttle * 2.0
 			if limiter_active:
 				pitch += 0.030 * sin(TAU * 24.0 * limiter_time)
 				vol -= 4.0 * (0.5 + 0.5 * sin(TAU * 16.0 * limiter_time))
@@ -4854,7 +4823,7 @@ func _update_drive(delta: float) -> void:
 	for wheel in wheel_nodes:
 		var is_front := bool(wheel.get("front", false))
 		var spin_delta := wheel_spin
-		if handbrake_active and not is_front:
+		if handbrake_active and is_front:
 			spin_delta = 0.0
 		var spin_now := float(wheel.get("spin", 0.0)) - spin_delta
 		wheel["spin"] = spin_now
@@ -6105,10 +6074,6 @@ func _place_car_in_front() -> void:
 
 func _process(delta: float) -> void:
 	_update_doors(delta)
-	if drive_mode:
-		# Keep the cockpit camera/menu handoff ahead of the UI anchors in this
-		# frame. The car transform itself is updated later by _update_drive.
-		_update_cockpit_camera(delta)
 	_update_race_transition(delta)
 	_update_ray_masks()
 	_update_pointer(left_ray, left_beam)
@@ -6199,13 +6164,9 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 		return
 	if drive_mode:
 		# Right controller: trigger (gas), grip (brake/reverse), stick (steer).
-		# Left grip is the handbrake, left A toggles the cockpit view. A/B must
-		# not change car settings mid-race; left stick still toggles the menu.
-		if button_name == "ax_button" and side == "left":
-			cockpit_view = not cockpit_view
-			_update_cockpit_camera(0.0)
-			_update_hint()
-		elif button_name == "primary_click" and side == "left":
+		# Left grip is the handbrake. A/B must not change car settings mid-race;
+		# left stick still toggles the menu.
+		if button_name == "primary_click" and side == "left":
 			_set_menu_open(not menu_open)
 		elif button_name == "trigger_click" and menu_open:
 			if side == "right":
