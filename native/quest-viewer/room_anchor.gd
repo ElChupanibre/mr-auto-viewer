@@ -21,6 +21,7 @@ func setup_scene(entity: OpenXRFbSpatialEntity) -> void:
 	collision_layer = 0
 	var labels: PackedStringArray = entity.get_semantic_labels()
 	set_meta("semantic_labels", labels)
+	print("Room anchor: ", labels)
 	for label in labels:
 		if str(label).to_upper() in IGNORED_LABELS:
 			return

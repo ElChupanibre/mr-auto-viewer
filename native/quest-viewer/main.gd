@@ -442,11 +442,13 @@ func _request_room_scan() -> void:
 
 
 func _on_room_scene_data_missing() -> void:
+	print("Room scene data missing")
 	room_scan_status = "Комната ещё не отсканирована — нажми «Сканировать»"
 	_update_hint()
 
 
 func _on_room_scene_capture_completed(success: bool) -> void:
+	print("Room scene capture completed: ", success)
 	if not success:
 		room_scan_status = "Сканирование не завершено"
 		_update_hint()
@@ -4743,7 +4745,8 @@ func _build_slot_shadow(slot: Dictionary) -> void:
 	var length := maxf(float(slot.get("length", 4.0)), 0.1)
 	quad.size = Vector2(width * 1.12, length * 1.12)
 	mesh.mesh = quad
-	mesh.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	# The quad lies in XY. The shadow transform below applies the -90° X roll
+	# together with the car yaw, so the shadow stays horizontal on the surface.
 	mesh.material_override = _ensure_shadow_material()
 	mesh.visible = false
 	cars_container.add_child(mesh)
@@ -4801,8 +4804,9 @@ func _update_car_shadows() -> void:
 		var car_scale := car_basis.get_scale().x
 		var surface_y := _surface_height_at(root.global_position.x, root.global_position.z, floor_y)
 		slot["surface_y"] = surface_y
+		var shadow_basis := Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, -PI * 0.5)
 		shadow.global_transform = Transform3D(
-			Basis(Vector3.UP, yaw).scaled(Vector3.ONE * car_scale),
+			shadow_basis.scaled(Vector3.ONE * car_scale),
 			Vector3(root.global_position.x, surface_y + 0.002, root.global_position.z)
 		)
 
