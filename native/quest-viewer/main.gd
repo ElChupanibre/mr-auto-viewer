@@ -15,13 +15,13 @@ extends "res://addons/common/start_xr.gd"
 # panel adds full-look packages (colour + finish + tint + chrome + lights).
 
 var cars: Array = [
-	{"name": "Chrysler 300C SRT8", "short": "300C", "file": "res://models/chry300.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.08, 0.16), "cockpit_wheel": Vector3(-0.38, 0.95, -0.42), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
-	{"name": "Chrysler 300C SRT8 (GL)", "short": "GL", "file": "res://models/chry300gl.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.08, 0.16), "cockpit_wheel": Vector3(-0.39, 0.95, -0.40), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
-	{"name": "Mercedes-AMG CLK63 (W209)", "short": "CLK63", "file": "res://models/clk63.glb", "length": 4.638, "width": 1.740, "height": 1.405, "wheelbase": 2.715, "cockpit_eye": Vector3(-0.34, 1.05, 0.12), "cockpit_wheel": Vector3(-0.34, 0.97, -0.36), "cockpit_wheel_radius": 0.155, "cockpit_wheel_style": "round"},
-	{"name": "Lada Granta FL", "short": "Granta", "file": "res://models/granta.glb", "length": 4.268, "width": 1.700, "height": 1.500, "wheelbase": 2.476, "cockpit_eye": Vector3(-0.35, 1.06, 0.14), "cockpit_wheel": Vector3(-0.33, 0.89, -0.45), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
-	{"name": "Dodge Magnum SRT8", "short": "Magnum", "file": "res://models/magnum.glb", "length": 5.021, "width": 1.882, "height": 1.481, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.09, 0.15), "cockpit_wheel": Vector3(-0.27, 0.98, -0.34), "cockpit_wheel_radius": 0.18, "cockpit_wheel_style": "round"},
+	{"name": "Chrysler 300C SRT8", "short": "300C", "file": "res://models/chry300.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.08, 0.16), "cockpit_wheel": Vector3(-0.41, 0.80, -0.42), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
+	{"name": "Chrysler 300C SRT8 (GL)", "short": "GL", "file": "res://models/chry300gl.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.08, 0.16), "cockpit_wheel": Vector3(-0.39, 0.82, -0.34), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
+	{"name": "Mercedes-AMG CLK63 (W209)", "short": "CLK63", "file": "res://models/clk63.glb", "length": 4.638, "width": 1.740, "height": 1.405, "wheelbase": 2.715, "cockpit_eye": Vector3(-0.34, 1.05, 0.12), "cockpit_wheel": Vector3(-0.34, 0.96, -0.38), "cockpit_wheel_radius": 0.16, "cockpit_wheel_style": "round"},
+	{"name": "Lada Granta FL", "short": "Granta", "file": "res://models/granta.glb", "length": 4.268, "width": 1.700, "height": 1.500, "wheelbase": 2.476, "cockpit_eye": Vector3(-0.35, 1.06, 0.14), "cockpit_wheel": Vector3(-0.33, 0.87, -0.44), "cockpit_wheel_radius": 0.17, "cockpit_wheel_style": "round"},
+	{"name": "Dodge Magnum SRT8", "short": "Magnum", "file": "res://models/magnum.glb", "length": 5.021, "width": 1.882, "height": 1.481, "wheelbase": 3.048, "cockpit_eye": Vector3(-0.36, 1.09, 0.15), "cockpit_wheel": Vector3(-0.37, 0.98, -0.35), "cockpit_wheel_radius": 0.18, "cockpit_wheel_style": "round"},
 	{"name": "Kawasaki Ninja H2R", "short": "H2R", "file": "res://models/ninjah2.glb", "length": 2.07, "width": 0.77, "height": 1.16, "wheelbase": 1.45, "cockpit_eye": Vector3(0.0, 1.05, 0.0), "cockpit_wheel": Vector3.ZERO, "cockpit_wheel_radius": 0.0, "cockpit_wheel_style": "none"},
-	{"name": "Ferrari 248 F1", "short": "F248", "file": "res://models/f248.glb", "length": 4.545, "width": 1.796, "height": 0.959, "wheelbase": 3.05, "cockpit_eye": Vector3(0.0, 0.67, 0.0), "cockpit_wheel": Vector3(0.0, 0.47, -0.33), "cockpit_wheel_radius": 0.145, "cockpit_wheel_style": "f1"},
+	{"name": "Ferrari 248 F1", "short": "F248", "file": "res://models/f248.glb", "length": 4.545, "width": 1.796, "height": 0.959, "wheelbase": 3.05, "cockpit_eye": Vector3(0.0, 0.67, 0.0), "cockpit_wheel": Vector3(0.0, 0.54, -0.34), "cockpit_wheel_radius": 0.14, "cockpit_wheel_style": "f1"},
 ]
 
 var saturation_levels: Array = [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -153,8 +153,11 @@ var cockpit_camera_active := false
 var cockpit_head_reference := Basis.IDENTITY
 var race_origin_saved := false
 var race_origin_transform := Transform3D.IDENTITY
+var race_saved_world_scale := 1.0
 var race_camera_near := -1.0
 var cockpit_wheel_pivot: Node3D
+var cockpit_split_restores: Array = []
+var cockpit_split_nodes: Array = []
 var race_props_root: Node3D
 var race_ramp_regions: Array = []
 var vr_track_samples: Array = []
@@ -750,6 +753,11 @@ func _start_desktop_preview() -> void:
 		_toggle_vr_room()
 		await get_tree().create_timer(0.85).timeout
 	if preview_race_stop:
+		var stop_frames := 0
+		while (car_root == null or not car_root.visible) and stop_frames < 120:
+			await get_tree().process_frame
+			stop_frames += 1
+		await get_tree().create_timer(0.20).timeout
 		_start_drive()
 		await get_tree().create_timer(0.30).timeout
 		_stop_drive()
@@ -4433,6 +4441,138 @@ func _build_f1_cockpit_wheel(pivot: Node3D, radius: float) -> void:
 	pivot.add_child(display)
 
 
+func _split_cockpit_mesh(mi: MeshInstance3D, center: Vector3, radius: float, hide_mat: Material) -> void:
+	if mi == null or mi.mesh == null or not (mi.mesh is ArrayMesh):
+		return
+	var mesh := mi.mesh as ArrayMesh
+	var to_car := car_root.global_transform.affine_inverse() * mi.global_transform
+	var normal_basis := to_car.basis.orthonormalized()
+	var region_r := radius * 1.35
+	var half_depth := maxf(radius * 0.45, 0.05)
+	var body_mesh := ArrayMesh.new()
+	var wheel_mesh := ArrayMesh.new()
+	var body_has := false
+	var wheel_has := false
+	for si in range(mesh.get_surface_count()):
+		if mesh.surface_get_primitive_type(si) != Mesh.PRIMITIVE_TRIANGLES:
+			continue
+		var arrays := mesh.surface_get_arrays(si)
+		if arrays == null or arrays.is_empty():
+			continue
+		# Skinned surfaces are not present in these static car models; leave
+		# them untouched rather than breaking their skinning.
+		var bones = arrays[Mesh.ARRAY_BONES]
+		if bones != null and bones.size() > 0:
+			continue
+		var raw_positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		if raw_positions.is_empty():
+			continue
+		var indices: PackedInt32Array = PackedInt32Array()
+		if arrays[Mesh.ARRAY_INDEX] != null:
+			indices = arrays[Mesh.ARRAY_INDEX] as PackedInt32Array
+		if indices.is_empty():
+			for i in range(raw_positions.size()):
+				indices.append(i)
+		var car_positions := PackedVector3Array()
+		car_positions.resize(raw_positions.size())
+		for i in range(raw_positions.size()):
+			car_positions[i] = to_car * raw_positions[i]
+		var body_indices := PackedInt32Array()
+		var wheel_indices := PackedInt32Array()
+		for t in range(0, indices.size() - 2, 3):
+			var p0 := car_positions[indices[t]]
+			var p1 := car_positions[indices[t + 1]]
+			var p2 := car_positions[indices[t + 2]]
+			var all_inside := true
+			for p in [p0, p1, p2]:
+				if Vector2(p.x - center.x, p.y - center.y).length() > region_r:
+					all_inside = false
+					break
+				if absf(p.z - center.z) > half_depth:
+					all_inside = false
+					break
+			if all_inside:
+				wheel_indices.append(indices[t])
+				wheel_indices.append(indices[t + 1])
+				wheel_indices.append(indices[t + 2])
+			else:
+				body_indices.append(indices[t])
+				body_indices.append(indices[t + 1])
+				body_indices.append(indices[t + 2])
+		if wheel_indices.is_empty():
+			continue
+		var mat: Material = mi.material_override
+		if mat == null:
+			mat = mesh.surface_get_material(si)
+		# Body copy: everything except the steering wheel triangles, in
+		# car-root space so it can live directly under car_root.
+		if not body_indices.is_empty():
+			var body_arrays := _cockpit_arrays(arrays, body_indices)
+			_transform_cockpit_arrays(body_arrays, to_car, normal_basis, Vector3.ZERO)
+			body_arrays[Mesh.ARRAY_INDEX] = body_indices
+			body_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, body_arrays)
+			body_mesh.surface_set_material(body_mesh.get_surface_count() - 1, mat)
+			body_has = true
+		# Wheel copy: the actual model geometry, relative to the wheel pivot.
+		var wheel_arrays := _cockpit_arrays(arrays, wheel_indices)
+		_transform_cockpit_arrays(wheel_arrays, to_car, normal_basis, center)
+		wheel_arrays[Mesh.ARRAY_INDEX] = wheel_indices
+		wheel_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, wheel_arrays)
+		wheel_mesh.surface_set_material(wheel_mesh.get_surface_count() - 1, mat)
+		wheel_has = true
+		cockpit_split_restores.append({
+			"mi": mi,
+			"surface": si,
+			"override": mi.get_surface_override_material(si),
+		})
+		mi.set_surface_override_material(si, hide_mat)
+	if body_has:
+		var body_copy := MeshInstance3D.new()
+		body_copy.name = "CockpitBodyCopy"
+		body_copy.mesh = body_mesh
+		car_root.add_child(body_copy)
+		cockpit_split_nodes.append(body_copy)
+	if wheel_has:
+		var wheel_copy := MeshInstance3D.new()
+		wheel_copy.name = "CockpitWheelGeometry"
+		wheel_copy.mesh = wheel_mesh
+		cockpit_wheel_pivot.add_child(wheel_copy)
+		cockpit_split_nodes.append(wheel_copy)
+
+
+func _cockpit_arrays(source: Array, subset: PackedInt32Array) -> Array:
+	# Rebuild a clean standard surface. The glTF importer puts a non-standard
+	# custom vertex channel on these meshes; carrying it into a fresh ArrayMesh
+	# fails in Godot 4.7, so the cockpit copies use the standard channels only.
+	var out: Array = []
+	out.resize(Mesh.ARRAY_MAX)
+	for idx in [Mesh.ARRAY_VERTEX, Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT, Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2]:
+		if source[idx] != null:
+			out[idx] = source[idx].duplicate()
+	return out
+
+
+func _transform_cockpit_arrays(arrays: Array, to_car: Transform3D, normal_basis: Basis, subtract_center: Vector3) -> void:
+	var positions: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in range(positions.size()):
+		positions[i] = to_car * positions[i] - subtract_center
+	arrays[Mesh.ARRAY_VERTEX] = positions
+	if arrays[Mesh.ARRAY_NORMAL] != null:
+		var normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+		for i in range(normals.size()):
+			normals[i] = (normal_basis * normals[i]).normalized()
+		arrays[Mesh.ARRAY_NORMAL] = normals
+	if arrays[Mesh.ARRAY_TANGENT] != null:
+		var tangents: PackedFloat32Array = arrays[Mesh.ARRAY_TANGENT]
+		for i in range(tangents.size() / 4):
+			var tangent := Vector3(tangents[i * 4], tangents[i * 4 + 1], tangents[i * 4 + 2])
+			tangent = (normal_basis * tangent).normalized()
+			tangents[i * 4] = tangent.x
+			tangents[i * 4 + 1] = tangent.y
+			tangents[i * 4 + 2] = tangent.z
+		arrays[Mesh.ARRAY_TANGENT] = tangents
+
+
 func _ensure_cockpit_wheel() -> void:
 	if cockpit_wheel_pivot != null or car_root == null:
 		return
@@ -4447,12 +4587,18 @@ func _ensure_cockpit_wheel() -> void:
 	cockpit_wheel_pivot = Node3D.new()
 	cockpit_wheel_pivot.name = "CockpitSteeringWheel"
 	cockpit_wheel_pivot.position = wheel_pos
-	cockpit_wheel_pivot.visible = false
 	car_root.add_child(cockpit_wheel_pivot)
-	if style == "f1":
-		_build_f1_cockpit_wheel(cockpit_wheel_pivot, radius)
-	else:
-		_build_round_cockpit_wheel(cockpit_wheel_pivot, radius)
+	cockpit_split_restores.clear()
+	cockpit_split_nodes.clear()
+	var hide_mat := StandardMaterial3D.new()
+	hide_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	hide_mat.albedo_color = Color(0.0, 0.0, 0.0, 0.0)
+	hide_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var nodes := car_model.find_children("*", "MeshInstance3D", true, false)
+	if car_model is MeshInstance3D:
+		nodes.append(car_model)
+	for node in nodes:
+		_split_cockpit_mesh(node as MeshInstance3D, wheel_pos, radius, hide_mat)
 
 
 func _preview_hide_body_material(material_name: String) -> void:
@@ -4473,14 +4619,22 @@ func _preview_hide_body_material(material_name: String) -> void:
 
 
 func _remove_cockpit_wheel() -> void:
+	for entry in cockpit_split_restores:
+		var mi = entry.get("mi")
+		if mi != null and is_instance_valid(mi):
+			mi.set_surface_override_material(int(entry.get("surface", 0)), entry.get("override"))
+	cockpit_split_restores.clear()
+	for node in cockpit_split_nodes:
+		if node != null and is_instance_valid(node):
+			node.queue_free()
+	cockpit_split_nodes.clear()
 	if cockpit_wheel_pivot != null:
 		cockpit_wheel_pivot.queue_free()
 		cockpit_wheel_pivot = null
 
 
-func _set_cockpit_wheel_visible(shown: bool) -> void:
+func _set_cockpit_wheel_visible(_shown: bool) -> void:
 	if cockpit_wheel_pivot != null:
-		cockpit_wheel_pivot.visible = shown
 		cockpit_wheel_pivot.rotation.z = race_steer_current * 2.4
 
 
@@ -4488,12 +4642,14 @@ func _save_race_player_view() -> void:
 	if race_camera_near < 0.0:
 		race_camera_near = camera.near
 	race_origin_transform = $XROrigin3D.global_transform
+	race_saved_world_scale = $XROrigin3D.world_scale
 	race_origin_saved = true
 
 
 func _restore_race_player_view() -> void:
 	if race_origin_saved:
 		$XROrigin3D.global_transform = race_origin_transform
+		$XROrigin3D.world_scale = race_saved_world_scale
 		cockpit_camera_active = false
 	if race_camera_near >= 0.0:
 		camera.near = race_camera_near
@@ -4501,18 +4657,20 @@ func _restore_race_player_view() -> void:
 
 func _update_cockpit_camera(_delta: float) -> void:
 	if not drive_mode or race_body == null or car_root == null:
-		_set_cockpit_wheel_visible(false)
 		return
 	var want_cockpit := cockpit_view and not menu_open and not calibration_mode
 	if not want_cockpit:
 		_restore_race_player_view()
-		_set_cockpit_wheel_visible(false)
+		_set_cockpit_wheel_visible(true)
 		return
 	if not cockpit_camera_active:
 		cockpit_head_reference = camera.transform.basis
 		cockpit_camera_active = true
-			# Put the camera at the seat: car rotation, head rotation relative to
-			# the pose at entry, with the physical head translation cancelled.
+	# Shrink the tracked player and IPD to the 1:10 car. Without this, two real
+	# eyes 6 cm apart sit inside a 0.15 m cabin and stereo fusion breaks down.
+	$XROrigin3D.world_scale = RACE_SCALE
+	# Put the camera at the seat: car rotation, head rotation relative to the
+	# pose at entry, with the physical head translation cancelled.
 	var car_xf := car_root.global_transform
 	var car_basis := car_xf.basis.orthonormalized()
 	var origin_basis := car_basis * cockpit_head_reference.inverse()
@@ -4590,10 +4748,10 @@ func _update_drive(delta: float) -> void:
 	# COPY the physics body onto the visual car before wheels/smoke so the whole
 	# model follows the rigid body. The body origin is raised by the suspension
 	# offset; the visual root sits at the wheels' ground plane.
-	# The physics tick is 60 Hz while the headset renders at 90+ Hz. Copying the
-	# raw body every rendered frame makes the car visibly stutter in turns;
-	# interpolate the visual transform between physics steps instead.
-	var body_xf := _race_visual_transform(raw_body_xf)
+	# Keep the visual car on the latest physics transform. (Interpolating it
+	# between 60 Hz physics ticks looked smoother in theory but stuttered worse
+	# on the headset, so the direct copy is intentional.)
+	var body_xf := raw_body_xf
 	var visual_origin := body_xf.origin + body_xf.basis * Vector3(0.0, -race_visual_offset, 0.0)
 	car_root.global_transform = Transform3D(
 		body_xf.basis.scaled(Vector3.ONE * RACE_SCALE),
@@ -4721,8 +4879,7 @@ func _update_drive(delta: float) -> void:
 		var skid := 1.0
 		for wheel in race_wheels:
 			skid = minf(skid, wheel.get_skidinfo())
-		print("RACE pos=", race_body.global_position, " vis=", car_root.global_position,
-			" pf=", Engine.get_physics_interpolation_fraction(), " rot_y=", race_body.rotation.y,
+		print("RACE pos=", race_body.global_position, " rot_y=", race_body.rotation.y,
 			" speed=", drive_speed, " lat=", lat_speed, " skid=", skid,
 			" vy=", race_body.linear_velocity.y,
 			" brake=", brake, " hb=", handbrake, " t=", preview_race_elapsed)
