@@ -8,7 +8,7 @@ extends "res://addons/common/start_xr.gd"
 # Left stick — move the car on the floor (constant speed, independent of scale);
 # right stick — rotate it; each grip grabs the car the hand touches: one hand
 # carries and rotates it in every plane, two grips on one car pinch-scale it.
-# Triggers carry no actions outside drive mode.
+# Triggers click buttons and plates but never move a car.
 # Scale is menu presets plus a per-hand pinch scale kept per slot.
 # Appearance extras (main menu row): headlights, window tint, chrome delete,
 # environment brightness, colour A/B compare, showroom turntable. The paint
@@ -127,8 +127,6 @@ var grip_press_pos: Dictionary = {}
 # Per-slot pinch scale from two hands, kept apart from the menu scale preset.
 var hand_scale := 1.0
 const HAND_GRAB_MARGIN := 0.3
-# A grip that goes down and comes up without the hand travelling is a tap.
-const TAP_MOVE := 0.05
 var wheel_nodes: Array = []
 
 const DOOR_ANGLES := {
@@ -688,9 +686,9 @@ func _update_hint() -> void:
 			ab_line = "\nA/B: цвет A записан — выбери второй и нажми A/B"
 		elif not ab_a.is_empty():
 			ab_line = "\nA/B: показан цвет %s — нажми для переключения" % ("B" if ab_show_b else "A")
-		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s\nХват — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
+		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
 	else:
-		var multi_line := "\nНад каждой машиной — панель: граб за фон — двигать, тап — выбрать" if car_slots.size() > 1 else ""
+		var multi_line := "\nНад каждой машиной — панель: граб за фон — двигать, клик триггером — выбрать" if car_slots.size() > 1 else ""
 		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину рукой · одна рука — крутить · два хвата на машине — размер%s" % [car_name, scale_labels[scale_index], multi_line]
 
 
@@ -704,65 +702,40 @@ func _update_grab() -> void:
 		if not grab_offsets.is_empty():
 			grab_offsets.clear()
 			two_hand_grab.clear()
-		for side in ["left", "right"]:
-			var menu_controller: XRController3D = left_controller if side == "left" else right_controller
-			var menu_ray: RayCast3D = left_ray if side == "left" else right_ray
-			if menu_controller == null:
-				continue
-			var menu_down := menu_controller.get_float("grip") > 0.5
-			if menu_down and not grip_press_pos.has(side):
-				grip_press_pos[side] = {
-					"pos": menu_controller.global_position,
-					"col": menu_ray.get_collider() if menu_ray != null and menu_ray.is_colliding() else null,
-				}
-			elif not menu_down and grip_press_pos.has(side):
-				var tap: Dictionary = grip_press_pos[side]
-				grip_press_pos.erase(side)
-				if menu_ray != null and menu_ray.is_colliding() \
-						and menu_ray.get_collider() == tap.get("col") \
-						and menu_controller.global_position.distance_to(tap["pos"]) < TAP_MOVE \
-						and _collider_is_ui_button(menu_ray.get_collider()):
-					_click_ray(menu_ray)
+		grip_press_pos.clear()
 		return
 	for side in ["left", "right"]:
 		var controller: XRController3D = left_controller if side == "left" else right_controller
-		var ray: RayCast3D = left_ray if side == "left" else right_ray
 		if controller == null:
 			continue
 		var down := controller.get_float("grip") > 0.5
 		if down and not grip_press_pos.has(side):
-			grip_press_pos[side] = {
-				"pos": controller.global_position,
-				"col": ray.get_collider() if ray != null and ray.is_colliding() else null,
-			}
+			grip_press_pos[side] = controller.global_position
 			# Proximity grab: the hand takes the nearest car it touches, each
-			# hand on its own. Without a car in reach the press is a tap that
-			# clicks on release instead.
+			# hand on its own. A hand holding the trigger never grabs: clicks
+			# live on the trigger, the trigger never moves a car.
+			if controller.get_float("trigger") > 0.5:
+				continue
 			var slot := _nearest_slot_to_hand(controller.global_position)
-			if not slot.is_empty():
-				if slot != selected_slot:
-					_select_slot(slot)
-				var root: Node3D = slot.get("root")
-				if root != null:
-					grab_offsets[side] = {
-						"slot": slot,
-						"ctrl_tf": controller.global_transform,
-						"car_tf": root.global_transform,
-					}
-					two_hand_grab.clear()
-					if grab_offsets.has("left") and grab_offsets.has("right") \
-							and (grab_offsets["left"] as Dictionary)["slot"] == slot:
-						_start_two_hand_scale()
+			if slot.is_empty():
+				continue
+			if slot != selected_slot:
+				_select_slot(slot)
+			var root: Node3D = slot.get("root")
+			if root != null:
+				grab_offsets[side] = {
+					"slot": slot,
+					"ctrl_tf": controller.global_transform,
+					"car_tf": root.global_transform,
+				}
+				two_hand_grab.clear()
+				if grab_offsets.has("left") and grab_offsets.has("right") \
+						and (grab_offsets["left"] as Dictionary)["slot"] == slot:
+					_start_two_hand_scale()
 		elif not down and grip_press_pos.has(side):
-			var tap: Dictionary = grip_press_pos[side]
+			grip_press_pos.erase(side)
 			if grab_offsets.has(side):
-				grip_press_pos.erase(side)
 				_release_hand_grab(side)
-			else:
-				grip_press_pos.erase(side)
-				if ray != null and ray.is_colliding() and ray.get_collider() == tap.get("col") \
-						and controller.global_position.distance_to(tap["pos"]) < TAP_MOVE:
-					_click_ray(ray)
 	# Two holds on one car pinch-scale it; every other hold carries its car.
 	var both_held := grab_offsets.has("left") and grab_offsets.has("right")
 	var same_slot: bool = both_held \
@@ -775,12 +748,15 @@ func _update_grab() -> void:
 			continue
 		if both_held and same_slot:
 			continue
+		var ctrl: XRController3D = left_controller if side == "left" else right_controller
+		# A hand holding the trigger clicks, it never moves the car.
+		if ctrl.get_float("trigger") > 0.5:
+			continue
 		var hold: Dictionary = grab_offsets[side]
 		var slot_root: Node3D = hold["slot"].get("root")
 		if slot_root == null:
 			grab_offsets.erase(side)
 			continue
-		var ctrl: XRController3D = left_controller if side == "left" else right_controller
 		# Rigid follow: the car keeps its pose relative to the hand, so one
 		# hand carries it and rotates it in every plane.
 		var delta := ctrl.global_transform * (hold["ctrl_tf"] as Transform3D).inverse()
@@ -867,6 +843,9 @@ func _slot_hand_scale(slot: Dictionary) -> float:
 # grows it. The pinch scale lives in the slot state, apart from the menu
 # preset, so each car keeps its own hand-made size.
 func _update_two_hand_scale() -> void:
+	# The trigger hand clicks; it never scales the car either.
+	if left_controller.get_float("trigger") > 0.5 or right_controller.get_float("trigger") > 0.5:
+		return
 	var slot: Dictionary = two_hand_grab["slot"]
 	var d := left_controller.global_position.distance_to(right_controller.global_position)
 	var d0 := float(two_hand_grab["d0"])
@@ -2764,7 +2743,7 @@ func _update_car_panel_drag() -> void:
 				continue
 			# A fresh tap selects the plate; only a moved hold drags it.
 			if grip_press_pos.has(side) \
-					and controller.global_position.distance_to(Vector3(grip_press_pos[side]["pos"])) < 0.04:
+					and controller.global_position.distance_to(grip_press_pos[side]) < 0.04:
 				continue
 			var panel: Node3D = slot.get("panel")
 			if panel == null:
@@ -4544,6 +4523,11 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 				_nudge_floor(-0.05)
 			else:
 				_nudge_floor(-floor_y)
+		elif button_name == "trigger_click":
+			if side == "right":
+				_click_ray(right_ray)
+			else:
+				_click_ray(left_ray)
 		return
 	if button_name == "ax_button":
 		if side == "right":
@@ -4555,6 +4539,11 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 			_next_scale()
 		else:
 			_place_pending_cars()
+	elif button_name == "trigger_click":
+		if side == "right":
+			_click_ray(right_ray)
+		else:
+			_click_ray(left_ray)
 	elif button_name == "primary_click":
 		# Left stick click is the single, explicit menu button.
 		if side == "left":
