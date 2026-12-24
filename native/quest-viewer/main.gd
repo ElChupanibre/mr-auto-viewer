@@ -116,7 +116,35 @@ var limiter_active := false
 var tire_smoke_nodes: Array = []
 var launch_smoke_time := 0.0
 var preview_drive_throttle := -1.0
+var preview_drive_steer := 0.0
+var preview_camera_pitch := -12.0
 var preview_handbrake := false
+var vr_room_enabled := false
+var vr_toggle_label: Label3D
+var vr_room_root: Node3D
+var vr_room_walls: StaticBody3D
+var fade_overlay: MeshInstance3D
+var fade_material: StandardMaterial3D
+var transition_active := false
+var transition_to_vr := false
+var transition_elapsed := 0.0
+var transition_mid_done := false
+const TRANSITION_FADE_OUT := 0.22
+const TRANSITION_HOLD := 0.06
+const TRANSITION_FADE_IN := 0.28
+var race_body: VehicleBody3D
+var race_wheels: Array = []
+var race_ground: StaticBody3D
+var race_visual_offset := 0.05
+var race_saved_scale_index := 0
+var race_saved_hand_scale := 1.0
+var race_saved_transform := Transform3D.IDENTITY
+var race_hidden_slots: Array = []
+const RACE_SCALE_INDEX := 3
+const RACE_SCALE := 0.1
+const RACE_MASS := 1.6
+const RACE_LAYER := 16
+const RACE_GROUND_LAYER := 8
 var door_nodes: Array = []
 var doors_open := false
 var hood_nodes: Array = []
@@ -161,6 +189,16 @@ const DRIVE_DRAG := 1.2
 const DRIVE_STOP_DECEL := 20.0
 const DRIVE_HANDBRAKE_DECEL := 35.0
 const MAX_WHEEL_STEER_ANGLE := 0.55
+# Arcade RC-car tuning for the 1:10 race model. Distances are in metres of the
+# scaled car; forces are in engine units of VehicleWheel3D (tuned by preview).
+const RACE_ENGINE_FORCE := 3.2
+const RACE_REVERSE_FORCE := 2.0
+const RACE_BRAKE_FORCE := 3.0
+const RACE_HANDBRAKE_FORCE := 4.5
+const RACE_STEER_ANGLE := 0.50
+const RACE_GRIP_FRONT := 10.5
+const RACE_GRIP_REAR := 7.2
+const RACE_MAX_SPEED_FOR_AUDIO := 4.5
 const ENGINE_SAMPLE_PATH := "res://audio/engine_v8.wav"
 const DEVELOPER_TELEGRAM := "@El_Chupan1bre"
 const DEVELOPER_URL := "https://t.me/El_Chupan1bre"
@@ -289,6 +327,7 @@ const CHROME_DELETED_ROUGHNESS := 0.30
 var env_energy_index := 2
 var env_energies: Array = [0.6, 1.0, 1.5, 2.2]
 var env_sky_mat: PanoramaSkyMaterial
+var env_world: WorldEnvironment
 var env_sun: DirectionalLight3D
 var env_fill: DirectionalLight3D
 var ab_a: Dictionary = {}
@@ -401,6 +440,7 @@ func _setup_passthrough() -> void:
 
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
+	env_world = world_env
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
@@ -439,6 +479,7 @@ func _start_desktop_preview() -> void:
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	var world_env := WorldEnvironment.new()
 	world_env.environment = env
+	env_world = world_env
 	add_child(world_env)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -30, 0)
@@ -453,7 +494,7 @@ func _start_desktop_preview() -> void:
 
 	$XROrigin3D.position = Vector3(0, 1.6, 0)
 	camera.current = true
-	camera.rotation_degrees = Vector3(-12, 0, 0)
+	camera.rotation_degrees = Vector3(preview_camera_pitch, 0, 0)
 
 	var car_to_load := 0
 	var preview_color := -1
@@ -483,6 +524,9 @@ func _start_desktop_preview() -> void:
 	var preview_info := false
 	var preview_physics := false
 	var preview_fall := false
+	var preview_vr := false
+	var preview_vr_toggle := false
+	var preview_race_stop := false
 	var shot_path := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preview-car="):
@@ -521,6 +565,10 @@ func _start_desktop_preview() -> void:
 			preview_drive_menu = true
 		elif arg == "--preview-handbrake":
 			preview_handbrake = true
+		elif arg.begins_with("--preview-drive-steer="):
+			preview_drive_steer = float(arg.trim_prefix("--preview-drive-steer="))
+		elif arg.begins_with("--preview-pitch="):
+			preview_camera_pitch = float(arg.trim_prefix("--preview-pitch="))
 		elif arg == "--preview-doors":
 			preview_doors = true
 		elif arg == "--preview-hood":
@@ -539,6 +587,12 @@ func _start_desktop_preview() -> void:
 			preview_physics = true
 		elif arg == "--preview-fall":
 			preview_fall = true
+		elif arg == "--preview-vr":
+			preview_vr = true
+		elif arg == "--preview-vr-toggle":
+			preview_vr_toggle = true
+		elif arg == "--preview-race-stop":
+			preview_race_stop = true
 		elif arg.begins_with("--preview-plate-mode="):
 			car_plate_mode = clampi(int(arg.trim_prefix("--preview-plate-mode=")), 0, 2)
 		elif arg.begins_with("--preview-drive-throttle="):
@@ -569,6 +623,7 @@ func _start_desktop_preview() -> void:
 	_apply_menu_overlay()
 	_set_menu_detached(true)
 	_load_car(car_to_load)
+	camera.rotation_degrees = Vector3(preview_camera_pitch, 0, 0)
 	if preview_spawn > 1:
 		for i in range(1, preview_spawn):
 			_spawn_car((car_to_load + i) % cars.size())
@@ -637,6 +692,16 @@ func _start_desktop_preview() -> void:
 			if fall_root != null:
 				fall_root.global_position.y += 1.0
 				_start_car_falling(slot)
+	if preview_vr:
+		_set_vr_room(true)
+	if preview_vr_toggle:
+		_toggle_vr_room()
+		await get_tree().create_timer(0.85).timeout
+	if preview_race_stop:
+		_start_drive()
+		await get_tree().create_timer(0.30).timeout
+		_stop_drive()
+		await get_tree().create_timer(0.15).timeout
 	if preview_drive:
 		_preview_start_drive(preview_drive_menu)
 	if shot_path != "":
@@ -685,7 +750,7 @@ func _update_hint() -> void:
 		return
 	# Keep the viewport clean while just looking at the car or driving. The hint is
 	# only a menu/setup aid, so it is shown while the menu or floor calibration is open.
-	hint_label.visible = menu_open or calibration_mode or desktop_preview
+	hint_label.visible = menu_open or calibration_mode or desktop_preview or drive_mode
 	if calibration_mode:
 		var cm := int(round(floor_y * 100.0))
 		var sign_text := "+" if cm > 0 else ""
@@ -693,7 +758,8 @@ func _update_hint() -> void:
 		return
 	if drive_mode and not menu_open:
 		var kmh := int(round(abs(drive_speed) * 3.6))
-		hint_label.text = "Заезд · %d км/ч\nГаз — правый курок · тормоз — правый хват · ручник — левый хват\nРуль — правый стик · клик левого стика — меню" % kmh
+		var race_env := "VR-комната" if vr_room_enabled else "AR-пол"
+		hint_label.text = "Заезд 1:10 · %s · %d км/ч\nГаз — верхний курок справа · тормоз — нижний курок справа\nРучник — A · руль — правый стик · меню — левый стик" % [race_env, kmh]
 		return
 	var car_name := ""
 	if car_index >= 0 and car_index < cars.size():
@@ -853,6 +919,248 @@ func _set_physics_mode(enabled: bool) -> void:
 func _update_physics_label() -> void:
 	if physics_toggle_label != null:
 		physics_toggle_label.text = "Гравитация: вкл" if physics_mode else "Гравитация: выкл"
+
+
+func _update_vr_label() -> void:
+	if vr_toggle_label != null:
+		vr_toggle_label.text = "VR: вкл" if vr_room_enabled else "VR: выкл"
+
+
+func _toggle_vr_room() -> void:
+	if transition_active:
+		return
+	# Fade through black while the room, passthrough and race start swap, so
+	# AR -> VR feels like a scene transition instead of a hard cut.
+	transition_active = true
+	transition_to_vr = not vr_room_enabled
+	transition_elapsed = 0.0
+	transition_mid_done = false
+	_ensure_fade_overlay()
+	fade_overlay.visible = true
+	fade_material.albedo_color = Color(0.0, 0.0, 0.0, 0.0)
+
+
+func _ensure_fade_overlay() -> void:
+	if fade_overlay != null:
+		return
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.0, 2.0)
+	fade_overlay = MeshInstance3D.new()
+	fade_overlay.name = "RaceTransitionFade"
+	fade_overlay.mesh = quad
+	fade_material = StandardMaterial3D.new()
+	fade_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fade_material.albedo_color = Color(0.0, 0.0, 0.0, 0.0)
+	fade_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	fade_material.no_depth_test = true
+	fade_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	fade_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	fade_material.render_priority = 100
+	fade_overlay.material_override = fade_material
+	fade_overlay.position = Vector3(0.0, 0.0, -0.5)
+	fade_overlay.visible = false
+	camera.add_child(fade_overlay)
+
+
+func _update_race_transition(delta: float) -> void:
+	if not transition_active or fade_overlay == null or fade_material == null:
+		return
+	transition_elapsed += delta
+	var fade_out_end := TRANSITION_FADE_OUT
+	var switch_end := fade_out_end + TRANSITION_HOLD
+	var total := switch_end + TRANSITION_FADE_IN
+	var alpha := 0.0
+	if transition_elapsed < fade_out_end:
+		alpha = clampf(transition_elapsed / TRANSITION_FADE_OUT, 0.0, 1.0)
+	elif transition_elapsed < switch_end:
+		alpha = 1.0
+	else:
+		alpha = 1.0 - clampf((transition_elapsed - switch_end) / TRANSITION_FADE_IN, 0.0, 1.0)
+	if transition_elapsed >= fade_out_end and not transition_mid_done:
+		transition_mid_done = true
+		_apply_vr_transition_switch()
+	fade_material.albedo_color = Color(0.0, 0.0, 0.0, alpha)
+	if transition_elapsed >= total:
+		transition_active = false
+		fade_overlay.visible = false
+		fade_material.albedo_color = Color(0.0, 0.0, 0.0, 0.0)
+
+
+func _apply_vr_transition_switch() -> void:
+	var was_racing := drive_mode
+	if was_racing:
+		# Restore the showroom car, swap the backdrop, then start the run again
+		# on the new floor/track.
+		_stop_drive(false)
+	_set_vr_room(transition_to_vr)
+	if was_racing or transition_to_vr:
+		_start_drive()
+
+
+func _set_vr_room(enabled: bool) -> void:
+	if vr_room_enabled == enabled:
+		return
+	vr_room_enabled = enabled
+	if enabled:
+		_ensure_vr_room()
+		_position_vr_room()
+	if vr_room_root != null:
+		vr_room_root.visible = enabled
+	if vr_room_walls != null:
+		vr_room_walls.collision_layer = RACE_GROUND_LAYER if enabled else 0
+	if not desktop_preview:
+		get_viewport().transparent_bg = not enabled
+		if xr_interface != null:
+			xr_interface.environment_blend_mode = XRInterface.XR_ENV_BLEND_MODE_OPAQUE if enabled \
+				else XRInterface.XR_ENV_BLEND_MODE_ALPHA_BLEND
+	if env_world != null and env_world.environment != null:
+		if enabled:
+			env_world.environment.background_mode = Environment.BG_COLOR
+			env_world.environment.background_color = Color(0.012, 0.015, 0.022)
+		elif desktop_preview:
+			env_world.environment.background_mode = Environment.BG_COLOR
+			env_world.environment.background_color = Color(0.08, 0.09, 0.12)
+		else:
+			env_world.environment.background_mode = Environment.BG_CLEAR_COLOR
+	_update_vr_label()
+
+
+func _position_vr_room() -> void:
+	if vr_room_root == null:
+		return
+	var cam := camera.global_transform
+	var forward := -cam.basis.z
+	forward.y = 0.0
+	if forward.length_squared() < 0.0001:
+		forward = Vector3(0.0, 0.0, -1.0)
+	forward = forward.normalized()
+	vr_room_root.global_position = Vector3(cam.origin.x, floor_y, cam.origin.z)
+	vr_room_root.rotation.y = atan2(-forward.x, -forward.z)
+
+
+func _make_room_material(color: Color, roughness: float = 0.9, emission: Color = Color.BLACK, emission_energy: float = 0.0) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = roughness
+	if emission_energy > 0.0:
+		mat.emission_enabled = true
+		mat.emission = emission
+		mat.emission_energy_multiplier = emission_energy
+	return mat
+
+
+func _add_room_box(parent: Node3D, pos: Vector3, size: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = size
+	mi.mesh = box
+	mi.material_override = mat
+	mi.position = pos
+	parent.add_child(mi)
+
+
+func _add_ring(parent: Node3D, inner_radius: float, outer_radius: float, segments: int, y: float, mat: Material) -> void:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(segments):
+		var a0 := TAU * float(i) / float(segments)
+		var a1 := TAU * float(i + 1) / float(segments)
+		var o0 := Vector3(cos(a0) * outer_radius, y, sin(a0) * outer_radius)
+		var o1 := Vector3(cos(a1) * outer_radius, y, sin(a1) * outer_radius)
+		var n0 := Vector3(cos(a0) * inner_radius, y, sin(a0) * inner_radius)
+		var n1 := Vector3(cos(a1) * inner_radius, y, sin(a1) * inner_radius)
+		for v in [o0, n0, o1, o1, n0, n1]:
+			st.set_normal(Vector3.UP)
+			st.add_vertex(v)
+	var mi := MeshInstance3D.new()
+	mi.mesh = st.commit()
+	mi.material_override = mat
+	(mi.material_override as StandardMaterial3D).cull_mode = BaseMaterial3D.CULL_DISABLED
+	parent.add_child(mi)
+
+
+func _ensure_vr_room() -> void:
+	if vr_room_root != null:
+		return
+	vr_room_root = Node3D.new()
+	vr_room_root.name = "VRRoom"
+	add_child(vr_room_root)
+	var floor_mat := _make_room_material(Color(0.17, 0.14, 0.11), 0.92)
+	var wall_mat := _make_room_material(Color(0.20, 0.23, 0.28), 0.92)
+	var trim_mat := _make_room_material(Color(0.055, 0.065, 0.085), 0.85)
+	var asphalt := _make_room_material(Color(0.045, 0.05, 0.058), 0.96)
+	var line_mat := _make_room_material(Color(0.85, 0.85, 0.80), 0.65)
+	var curb_mat := _make_room_material(Color(0.62, 0.10, 0.08), 0.78)
+	var lamp_mat := _make_room_material(Color(1.0, 0.93, 0.80), 0.4, Color(1.0, 0.90, 0.72), 3.0)
+	# Room shell around the player.
+	_add_room_box(vr_room_root, Vector3(0.0, -0.04, 0.0), Vector3(5.4, 0.08, 4.6), floor_mat)
+	_add_room_box(vr_room_root, Vector3(0.0, 1.35, 2.30), Vector3(5.4, 2.7, 0.12), wall_mat)
+	_add_room_box(vr_room_root, Vector3(0.0, 1.35, -2.30), Vector3(5.4, 2.7, 0.12), wall_mat)
+	_add_room_box(vr_room_root, Vector3(2.70, 1.35, 0.0), Vector3(0.12, 2.7, 4.6), wall_mat)
+	_add_room_box(vr_room_root, Vector3(-2.70, 1.35, 0.0), Vector3(0.12, 2.7, 4.6), wall_mat)
+	# Skirting, ceiling and light panels.
+	_add_room_box(vr_room_root, Vector3(0.0, 0.09, 2.22), Vector3(5.4, 0.18, 0.05), trim_mat)
+	_add_room_box(vr_room_root, Vector3(0.0, 0.09, -2.22), Vector3(5.4, 0.18, 0.05), trim_mat)
+	_add_room_box(vr_room_root, Vector3(2.62, 0.09, 0.0), Vector3(0.05, 0.18, 4.6), trim_mat)
+	_add_room_box(vr_room_root, Vector3(-2.62, 0.09, 0.0), Vector3(0.05, 0.18, 4.6), trim_mat)
+	_add_room_box(vr_room_root, Vector3(0.0, 2.76, 0.0), Vector3(5.4, 0.10, 4.6), trim_mat)
+	_add_room_box(vr_room_root, Vector3(-1.35, 2.69, 0.0), Vector3(1.35, 0.025, 0.42), lamp_mat)
+	_add_room_box(vr_room_root, Vector3(1.35, 2.69, 0.0), Vector3(1.35, 0.025, 0.42), lamp_mat)
+	# A door and a window on the far wall make it read as a room rather than a box.
+	var door_mat := _make_room_material(Color(0.075, 0.095, 0.12), 0.72)
+	var window_mat := _make_room_material(Color(0.025, 0.045, 0.075), 0.22, Color(0.07, 0.14, 0.24), 0.55)
+	_add_room_box(vr_room_root, Vector3(-1.55, 1.02, -2.225), Vector3(0.86, 2.04, 0.06), door_mat)
+	_add_room_box(vr_room_root, Vector3(-1.24, 0.98, -2.185), Vector3(0.035, 0.12, 0.035), line_mat)
+	_add_room_box(vr_room_root, Vector3(1.20, 1.48, -2.225), Vector3(1.50, 0.95, 0.055), window_mat)
+	_add_room_box(vr_room_root, Vector3(1.20, 1.96, -2.18), Vector3(1.60, 0.06, 0.045), trim_mat)
+	_add_room_box(vr_room_root, Vector3(1.20, 1.00, -2.18), Vector3(1.60, 0.06, 0.045), trim_mat)
+	_add_room_box(vr_room_root, Vector3(0.45, 1.48, -2.18), Vector3(0.06, 0.95, 0.045), trim_mat)
+	_add_room_box(vr_room_root, Vector3(1.95, 1.48, -2.18), Vector3(0.06, 0.95, 0.045), trim_mat)
+	var sign_label := Label3D.new()
+	sign_label.text = "MR AUTO RACE"
+	sign_label.font_size = 56
+	sign_label.pixel_size = 0.0030
+	sign_label.modulate = Color(0.90, 0.84, 0.68, 0.95)
+	sign_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sign_label.position = Vector3(0.0, 2.26, -2.19)
+	vr_room_root.add_child(sign_label)
+	# Track around the player: asphalt ring, edge lines and start line.
+	var track_width := 0.60
+	_add_ring(vr_room_root, 0.95, 0.95 + track_width, 72, 0.006, asphalt)
+	_add_ring(vr_room_root, 0.935, 0.958, 72, 0.012, line_mat)
+	_add_ring(vr_room_root, 0.95 + track_width - 0.008, 0.95 + track_width + 0.015, 72, 0.012, curb_mat)
+	for i in range(6):
+		var z_tile := -1.25 + (float(i) - 2.5) * 0.092
+		var tile_mat := line_mat if i % 2 == 0 else trim_mat
+		_add_room_box(vr_room_root, Vector3(0.0, 0.018, z_tile), Vector3(0.06, 0.008, 0.092), tile_mat)
+	# Warm local lights; the HDRI/ambient already lights the room, these keep
+	# the corners and the car from going flat.
+	for lx in [-1.35, 1.35]:
+		var light := OmniLight3D.new()
+		light.position = Vector3(lx, 2.35, 0.0)
+		light.light_color = Color(1.0, 0.90, 0.74)
+		light.light_energy = 1.2
+		light.omni_range = 6.0
+		vr_room_root.add_child(light)
+	# Wall collisions for the race body.
+	vr_room_walls = StaticBody3D.new()
+	vr_room_walls.name = "VRRoomWalls"
+	vr_room_walls.collision_layer = RACE_GROUND_LAYER
+	vr_room_walls.collision_mask = 0
+	vr_room_root.add_child(vr_room_walls)
+	for wall in [
+		{"pos": Vector3(0.0, 1.35, 2.30), "size": Vector3(5.4, 2.7, 0.12)},
+		{"pos": Vector3(0.0, 1.35, -2.30), "size": Vector3(5.4, 2.7, 0.12)},
+		{"pos": Vector3(2.70, 1.35, 0.0), "size": Vector3(0.12, 2.7, 4.6)},
+		{"pos": Vector3(-2.70, 1.35, 0.0), "size": Vector3(0.12, 2.7, 4.6)},
+	]:
+		var shape := BoxShape3D.new()
+		shape.size = wall["size"]
+		var col := CollisionShape3D.new()
+		col.shape = shape
+		col.position = wall["pos"]
+		vr_room_walls.add_child(col)
+	vr_room_root.visible = false
 
 
 func _cycle_car_plates() -> void:
@@ -1377,8 +1685,9 @@ func _build_palette() -> void:
 	# Action buttons: floor calibration, start, reset, close.
 	var actions: Array = [
 		{"name": "PhysicsToggle", "text": "Гравитация: выкл", "w": 0.20},
+		{"name": "VRRoomToggle", "text": "VR: выкл", "w": 0.12},
 		{"name": "CalibOpen", "text": "Калибровка", "w": 0.15},
-		{"name": "StartStop", "text": "Старт", "w": 0.085},
+		{"name": "StartStop", "text": "Рейс", "w": 0.085},
 		{"name": "ResetCar", "text": "Сброс", "w": 0.085},
 		{"name": "CloseMenu", "text": "Закрыть", "w": 0.085},
 	]
@@ -1392,6 +1701,8 @@ func _build_palette() -> void:
 			start_stop_label = action_label
 		if str(a["name"]) == "PhysicsToggle":
 			physics_toggle_label = action_label
+		if str(a["name"]) == "VRRoomToggle":
+			vr_toggle_label = action_label
 		if str(a["name"]) == "BodyOpen":
 			body_action_button = button
 		palette_root.add_child(button)
@@ -1417,6 +1728,7 @@ func _build_palette() -> void:
 	car_highlight = _make_highlight(Vector3(car_btn_w + 0.012, car_btn_h + 0.012, 0.002))
 	_update_palette_highlight()
 	_update_physics_label()
+	_update_vr_label()
 	_update_data_button_label()
 
 
@@ -2133,8 +2445,15 @@ func _click_ray(ray: RayCast3D) -> void:
 			_select_slot(panel_slot)
 		return
 	var collider_name := str(collider.name)
+	if drive_mode and menu_open and collider_name not in ["StartStop", "VRRoomToggle", "CloseMenu", "MenuPin"]:
+		# While a race is running the menu is only a small control panel: stop,
+		# switch the VR room, close or re-pin it. Car/paint/scale edits would
+		# fight the physics car and make the post-race restore ambiguous.
+		return
 	if collider_name == "PhysicsToggle":
 		_set_physics_mode(not physics_mode)
+	elif collider_name == "VRRoomToggle":
+		_toggle_vr_room()
 	elif collider_name == "CalibConfirm":
 		_confirm_floor()
 	elif collider_name == "CalibUp":
@@ -3442,8 +3761,31 @@ func _toggle_drive() -> void:
 
 
 func _start_drive() -> void:
-	if calibration_mode or car_root == null:
+	if calibration_mode or car_root == null or drive_mode or selected_slot.is_empty():
 		return
+	if physics_mode:
+		# The showroom gravity simulation must not fight the race rigid body.
+		_set_physics_mode(false)
+	# Remember the showroom arrangement so leaving the race returns the car to
+	# where it stood before, at its previous scale.
+	race_saved_scale_index = scale_index
+	race_saved_hand_scale = hand_scale
+	race_saved_transform = car_root.global_transform
+	race_hidden_slots.clear()
+	for slot in car_slots:
+		var other_root: Node3D = slot.get("root")
+		if other_root != null and other_root != car_root:
+			race_hidden_slots.append({"root": other_root, "visible": other_root.visible})
+			other_root.visible = false
+	# The race is always the RC model at 1:10, on the calibrated floor.
+	scale_index = RACE_SCALE_INDEX
+	hand_scale = 1.0
+	if not selected_slot.is_empty():
+		var st := selected_slot["state"] as Dictionary
+		st["scale_index"] = scale_index
+		st["hand_scale"] = hand_scale
+	_apply_scale()
+	_update_palette_highlight()
 	drive_mode = true
 	engine_running = true
 	drive_speed = 0.0
@@ -3455,7 +3797,11 @@ func _start_drive() -> void:
 	_clear_grabs()
 	menu_forced = false
 	_set_menu_open(false)
-	_orient_car_for_driving()
+	_ensure_race_ground()
+	if vr_room_enabled:
+		_position_vr_room()
+	_place_car_in_front()
+	_create_race_body()
 	_ensure_engine_audio()
 	if engine_player != null:
 		engine_player.pitch_scale = ENGINE_PITCH_IDLE + engine_rev * ENGINE_PITCH_RANGE
@@ -3465,7 +3811,8 @@ func _start_drive() -> void:
 	_update_hint()
 
 
-func _stop_drive() -> void:
+func _stop_drive(exit_vr: bool = true) -> void:
+	var was_driving := drive_mode
 	drive_mode = false
 	engine_running = false
 	drive_speed = 0.0
@@ -3476,13 +3823,33 @@ func _stop_drive() -> void:
 	_update_tire_smoke(false)
 	if engine_player != null:
 		engine_player.stop()
+	if was_driving:
+		_remove_race_body()
+		_remove_race_ground()
+		if not selected_slot.is_empty() and car_root != null:
+			var st := selected_slot["state"] as Dictionary
+			st["scale_index"] = race_saved_scale_index
+			st["hand_scale"] = race_saved_hand_scale
+			scale_index = race_saved_scale_index
+			hand_scale = race_saved_hand_scale
+			_apply_scale()
+			car_root.global_transform = race_saved_transform
+			car_root.visible = true
+		for entry in race_hidden_slots:
+			var hidden_root: Node3D = entry.get("root")
+			if hidden_root != null:
+				hidden_root.visible = bool(entry.get("visible", true))
+		race_hidden_slots.clear()
+		_update_palette_highlight()
+	if exit_vr:
+		_set_vr_room(false)
 	_update_start_button_label()
 	_update_hint()
 
 
 func _update_start_button_label() -> void:
 	if start_stop_label != null:
-		start_stop_label.text = "Стоп" if drive_mode else "Старт"
+		start_stop_label.text = "Стоп" if drive_mode else "Рейс"
 
 
 func _orient_car_for_driving() -> void:
@@ -3499,6 +3866,102 @@ func _orient_car_for_driving() -> void:
 	# Keep the current height so a car left on a table stays on the table.
 	var target := pos + forward
 	car_root.look_at(target, Vector3.UP)
+
+
+func _ensure_race_ground() -> void:
+	if race_ground != null:
+		return
+	race_ground = StaticBody3D.new()
+	race_ground.name = "RaceGround"
+	race_ground.collision_layer = RACE_GROUND_LAYER
+	race_ground.collision_mask = 0
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(40.0, 0.10, 40.0)
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	race_ground.add_child(col)
+	add_child(race_ground)
+	var cam_pos := camera.global_position
+	race_ground.global_position = Vector3(cam_pos.x, floor_y - 0.05, cam_pos.z)
+
+
+func _remove_race_ground() -> void:
+	if race_ground == null:
+		return
+	race_ground.collision_layer = 0
+	race_ground.queue_free()
+	race_ground = null
+
+
+func _create_race_body() -> void:
+	if car_root == null or car_index < 0 or car_index >= cars.size():
+		return
+	var entry: Dictionary = cars[car_index]
+	var slot := selected_slot
+	var length := maxf(float(entry.get("length", slot.get("length", 4.5))), 0.1) * RACE_SCALE
+	var width := maxf(float(slot.get("model_width", 2.0)) * float(slot.get("fit_scale", 1.0)), 0.1) * RACE_SCALE
+	var height := maxf(float(slot.get("roof_y", 1.4)), 0.1) * RACE_SCALE
+	var wheelbase := maxf(float(entry.get("wheelbase", length / RACE_SCALE * 0.65)) * RACE_SCALE, 0.05)
+	var wheel_radius := clampf(height * 0.20, 0.016, 0.05)
+	var rest_length := clampf(wheel_radius * 0.65, 0.008, 0.03)
+	# Force the spring to sag to 65% of its rest length under the car's weight:
+	# 2.5x gravity per wheel / sag. This keeps a 1.6 kg 1:10 car from bottoming
+	# out (Godot's default 5.88 N/mm is tuned for much heavier vehicles).
+	var suspension_stiffness := clampf(9.8 / (4.0 * rest_length * 0.35), 80.0, 3000.0)
+	# Visual root height above ground at the loaded ride height.
+	var h_offset := wheel_radius + rest_length * 0.65
+	race_visual_offset = h_offset
+	var track_width := width * 0.86
+
+	var body := VehicleBody3D.new()
+	body.name = "RaceBody"
+	body.mass = RACE_MASS
+	body.collision_layer = RACE_LAYER
+	body.collision_mask = RACE_GROUND_LAYER
+	body.continuous_cd = true
+	body.can_sleep = false
+	body.center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
+	body.center_of_mass = Vector3(0.0, height * 0.30 - h_offset, 0.0)
+	add_child(body)
+
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(width * 0.78, height * 0.50, length * 0.86)
+	var col := CollisionShape3D.new()
+	col.shape = shape
+	col.position = Vector3(0.0, height * 0.5 - h_offset, 0.0)
+	body.add_child(col)
+
+	race_wheels.clear()
+	for axle in [["front", -1.0], ["rear", 1.0]]:
+		var is_front := str(axle[0]) == "front"
+		var z := float(axle[1]) * wheelbase * 0.5
+		for side in [-1.0, 1.0]:
+			var wheel := VehicleWheel3D.new()
+			wheel.position = Vector3(side * track_width * 0.5, 0.0, z)
+			wheel.wheel_radius = wheel_radius
+			wheel.wheel_rest_length = rest_length
+			wheel.suspension_travel = rest_length * 0.8
+			wheel.suspension_stiffness = suspension_stiffness
+			wheel.wheel_friction_slip = RACE_GRIP_FRONT if is_front else RACE_GRIP_REAR
+			wheel.wheel_roll_influence = 0.1
+			wheel.use_as_steering = is_front
+			wheel.use_as_traction = not is_front
+			body.add_child(wheel)
+			race_wheels.append(wheel)
+
+	var basis := car_root.global_transform.basis.orthonormalized()
+	var origin := car_root.global_position + basis * Vector3(0.0, h_offset, 0.0)
+	body.global_transform = Transform3D(basis, origin)
+	race_body = body
+
+
+func _remove_race_body() -> void:
+	if race_body != null:
+		race_body.collision_layer = 0
+		race_body.collision_mask = 0
+		race_body.queue_free()
+	race_body = null
+	race_wheels.clear()
 
 
 func _ensure_engine_audio() -> void:
@@ -3519,9 +3982,8 @@ func _ensure_engine_audio() -> void:
 
 
 func _update_drive(delta: float) -> void:
-	var max_forward := DRIVE_MAX_FORWARD
-	var max_reverse := DRIVE_MAX_REVERSE
-	var wheelbase := maxf(float(cars[car_index].get("wheelbase", 3.0)) * car_root.scale.x, 0.05)
+	if race_body == null:
+		return
 	var throttle := 0.0
 	var brake := 0.0
 	var steer := 0.0
@@ -3530,50 +3992,61 @@ func _update_drive(delta: float) -> void:
 		throttle = right_controller.get_float("trigger")
 		brake = right_controller.get_float("grip")
 		steer = right_controller.get_vector2("primary").x
-		handbrake = left_controller.get_float("grip")
+		handbrake = 1.0 if right_controller.is_button_pressed("ax_button") else 0.0
 	if desktop_preview and preview_drive_throttle >= 0.0:
 		throttle = preview_drive_throttle
+	if desktop_preview and preview_drive_steer != 0.0:
+		steer = preview_drive_steer
 	if desktop_preview and preview_handbrake:
 		handbrake = 1.0
 	var handbrake_active := handbrake > 0.5 and not menu_open and not calibration_mode
-	var burnout := handbrake_active and throttle > 0.05
+	var controls_enabled := not menu_open and not calibration_mode
+	var body_xf := race_body.global_transform
+	var forward := -body_xf.basis.z
+	drive_speed = race_body.linear_velocity.dot(forward)
 
-	var accel := DRIVE_ACCEL
-	var reverse_accel := DRIVE_REVERSE_ACCEL
-	var brake_decel := DRIVE_BRAKE_DECEL
-	var drag := DRIVE_DRAG
-	if handbrake_active:
-		# The handbrake locks the front wheels and holds the car while the rear
-		# wheels are driven by the throttle (stationary burnout).
-		drive_speed = move_toward(drive_speed, 0.0, DRIVE_HANDBRAKE_DECEL * delta)
-	else:
-		if throttle > 0.05:
-			drive_speed += throttle * accel * delta
-		if brake > 0.05:
-			if drive_speed > 0.0:
-				drive_speed = maxf(drive_speed - brake * brake_decel * delta, 0.0)
+	# COPY the physics body onto the visual car before wheels/smoke so the whole
+	# model follows the rigid body. The body origin is raised by the suspension
+	# offset; the visual root sits at the wheels' ground plane.
+	var visual_origin := body_xf.origin + body_xf.basis * Vector3(0.0, -race_visual_offset, 0.0)
+	car_root.global_transform = Transform3D(
+		body_xf.basis.scaled(Vector3.ONE * RACE_SCALE),
+		visual_origin
+	)
+
+	race_body.steering = -steer * RACE_STEER_ANGLE if controls_enabled else 0.0
+	for wheel in race_wheels:
+		wheel.engine_force = 0.0
+		wheel.brake = 0.0
+	if controls_enabled:
+		if handbrake_active:
+			# Handbrake locks the rear pair; the front pair keeps rolling and
+			# steering, which gives the RC car its slide.
+			for wheel in race_wheels:
+				if wheel.use_as_traction:
+					wheel.brake = RACE_HANDBRAKE_FORCE
+		elif throttle > 0.05:
+			for wheel in race_wheels:
+				if wheel.use_as_traction:
+					# VehicleBody3D's positive engine_force drives along its +Z;
+					# the model faces -Z, so forward is negative engine force.
+					wheel.engine_force = -RACE_ENGINE_FORCE * throttle
+		elif brake > 0.05:
+			if drive_speed > 0.15 or drive_speed < -0.15:
+				for wheel in race_wheels:
+					wheel.brake = RACE_BRAKE_FORCE * brake
 			else:
-				drive_speed -= brake * reverse_accel * delta
-		if throttle <= 0.05 and brake <= 0.05:
-			drive_speed = move_toward(drive_speed, 0.0, drag * delta)
-	if menu_open or calibration_mode:
-		drive_speed = move_toward(drive_speed, 0.0, DRIVE_STOP_DECEL * delta)
-	drive_speed = clampf(drive_speed, -max_reverse, max_forward)
-
-	# Bicycle-model yaw rate: the path radius follows the wheelbase and the
-	# visible front-wheel steering angle.  Steering itself is scaled with the
-	# model size, otherwise a tiny 1:18 car would turn almost on the spot now
-	# that its world speed is scale-independent.
-	var steer_scale := float(scale_factors[scale_index])
-	var steer_angle := steer * MAX_WHEEL_STEER_ANGLE * steer_scale
-	if abs(steer) > 0.05 and abs(drive_speed) > 0.01:
-		car_root.rotate_y(-tan(steer_angle) * drive_speed / wheelbase * delta)
-	if abs(drive_speed) > 0.001:
-		var forward := -car_root.global_transform.basis.z
-		car_root.global_position += forward * drive_speed * delta
+				for wheel in race_wheels:
+					if wheel.use_as_traction:
+						wheel.engine_force = RACE_REVERSE_FORCE * brake
+	else:
+		# Menu open: hold the car so it does not drive into a wall while the
+		# player switches the VR room or the next setting.
+		for wheel in race_wheels:
+			wheel.brake = RACE_BRAKE_FORCE
 
 	if engine_running:
-		var abs_ratio := clampf(abs(drive_speed) / max_forward, 0.0, 1.0)
+		var abs_ratio := clampf(abs(drive_speed) / RACE_MAX_SPEED_FOR_AUDIO, 0.0, 1.0)
 		var target_rev := 0.16 + throttle * 0.52 + abs_ratio * 0.32
 		if handbrake_active and throttle > 0.05:
 			target_rev = 1.0
@@ -3596,19 +4069,16 @@ func _update_drive(delta: float) -> void:
 				vol -= 4.0 * (0.5 + 0.5 * sin(TAU * 16.0 * limiter_time))
 			engine_player.pitch_scale = pitch
 			engine_player.volume_db = vol
-	# The front wheels visibly steer by the full angle at every model scale; only
-	# the car's yaw rate is scaled (steer_angle above) so tiny models do not spin.
-	var wheel_steer := clampf(-steer * MAX_WHEEL_STEER_ANGLE, -MAX_WHEEL_STEER_ANGLE, MAX_WHEEL_STEER_ANGLE)
+
+	# Visual wheel spin/steer on the model itself.
+	var wheel_steer := clampf(-steer * RACE_STEER_ANGLE, -RACE_STEER_ANGLE, RACE_STEER_ANGLE)
 	var wheel_radius := maxf(0.07 * car_length * car_root.scale.x, 0.001)
 	var wheel_spin := drive_speed * delta / wheel_radius if abs(drive_speed) > 0.001 else 0.0
-	var burnout_spin := throttle * 7.0 * delta / wheel_radius
 	for wheel in wheel_nodes:
-		# Set an explicit transform instead of mixing rotate_x() with rotation.y:
-		# the wheel is an X-axis spin + a Y-axis steer, with the pivot at the axle.
 		var is_front := bool(wheel.get("front", false))
 		var spin_delta := wheel_spin
-		if handbrake_active:
-			spin_delta = burnout_spin if (burnout and not is_front) else 0.0
+		if handbrake_active and not is_front:
+			spin_delta = 0.0
 		var spin_now := float(wheel.get("spin", 0.0)) - spin_delta
 		wheel["spin"] = spin_now
 		var wnode: Node3D = wheel["node"]
@@ -3619,8 +4089,9 @@ func _update_drive(delta: float) -> void:
 			float(wheel.get("base_z", 0.0))
 		)
 
-	# Launch smoke is a short burst when drive first gets throttle; the
-	# handbrake + throttle case is a continuous rear-tyre burnout.
+	# Launch smoke is a short burst when drive first gets throttle; handbrake +
+	# throttle is a continuous rear-tyre burnout.
+	var burnout := handbrake_active and throttle > 0.05
 	var launch_smoke := false
 	if launch_smoke_time > 0.0 and throttle > 0.05 and not handbrake_active:
 		launch_smoke = true
@@ -4831,6 +5302,7 @@ func _place_car_in_front() -> void:
 
 func _process(delta: float) -> void:
 	_update_doors(delta)
+	_update_race_transition(delta)
 	_update_ray_masks()
 	_update_pointer(left_ray, left_beam)
 	_update_pointer(right_ray, right_beam)
@@ -4913,6 +5385,19 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 			else:
 				_reset_floor_mode()
 		elif button_name == "trigger_click":
+			if side == "right":
+				_click_ray(right_ray)
+			else:
+				_click_ray(left_ray)
+		return
+	if drive_mode:
+		# Race uses only the right controller: trigger (gas), grip (brake),
+		# right stick (steer) and A (handbrake). A/B must not change car settings
+		# and a trigger release must not click body parts mid-race. The left
+		# stick still opens/closes the menu.
+		if button_name == "primary_click" and side == "left":
+			_set_menu_open(not menu_open)
+		elif button_name == "trigger_click" and menu_open:
 			if side == "right":
 				_click_ray(right_ray)
 			else:
