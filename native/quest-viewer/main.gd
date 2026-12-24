@@ -57,9 +57,9 @@ var paint_name_label: Label3D
 var paint_wheel_marker: MeshInstance3D
 var paint_value_marker: MeshInstance3D
 var paint_value_mat: ShaderMaterial
-var paint_wheel_center := Vector2(-0.255, 0.045)
-var paint_wheel_radius := 0.125
-var paint_value_center := Vector2(0.21, -0.025)
+var paint_wheel_center := Vector2(-0.27, 0.05)
+var paint_wheel_radius := 0.11
+var paint_value_center := Vector2(0.24, 0.0)
 var paint_value_width := 0.30
 var desktop_preview_yaw := 0.0
 var desktop_env_energy := 1.5
@@ -189,6 +189,12 @@ var menu_pin_label: Label3D
 var menu_drag_side := ""
 var menu_drag_controller_start := Vector3.ZERO
 var menu_drag_anchor_start := Vector3.ZERO
+var menu_drag_mode := "slide"
+var menu_drag_ctrl_start := Transform3D.IDENTITY
+var menu_drag_anchor_start_tf := Transform3D.IDENTITY
+# Sub-page with the appearance feature toggles.
+var feat_root: Node3D
+var feat_buttons: Array[StaticBody3D] = []
 var pegboard_material_cache: Dictionary = {}
 
 # Native tuning (only cars with a converted mods GLB / manifest have entries here).
@@ -221,8 +227,6 @@ var body_trunk_button: StaticBody3D
 var body_doors_label: Label3D
 var body_hood_label: Label3D
 var body_trunk_label: Label3D
-var finish_buttons: Array[StaticBody3D] = []
-var finish_highlight: MeshInstance3D
 var finish_index := 0
 
 # Appearance extras (main menu row + paint panel packages).
@@ -271,6 +275,8 @@ var interior_presets: Array = [
 	{"name": "Коричневый", "color": Color(0.30, 0.17, 0.10)},
 	{"name": "Красный", "color": Color(0.40, 0.04, 0.06)},
 ]
+# Material-name keywords that mark cabin trim across the car models.
+const INTERIOR_NAME_KEYS := ["interior", "leather", "carpet", "cloth", "fabric", "weave", "grain", "stitch", "alcantara", "suede", "velvet"]
 
 @onready var camera: XRCamera3D = $XROrigin3D/XRCamera3D
 @onready var left_controller: XRController3D = $XROrigin3D/LeftController
@@ -299,8 +305,10 @@ func _ready() -> void:
 	_build_palette()
 	_build_paint_ui()
 	_build_body_ui()
+	_build_features_ui()
+	_build_tuning_ui()
 	_build_calibration_ui()
-	# GUI живёт в мире, а не в голове: позицию меняет перетаскивание триггером.
+	# GUI живёт в мире: граб вращает и двигает, триггер сдвигает.
 	_set_menu_detached(true)
 	_load_car(0)
 	_enter_calibration()
@@ -398,6 +406,7 @@ func _start_desktop_preview() -> void:
 	var preview_calibrate := false
 	var preview_hide_menu := false
 	var preview_tuning := false
+	var preview_features := false
 	var preview_tune_group := 0
 	var preview_tune_option := -1
 	var preview_drive := false
@@ -434,6 +443,8 @@ func _start_desktop_preview() -> void:
 			preview_hide_menu = true
 		elif arg == "--preview-tuning":
 			preview_tuning = true
+		elif arg == "--preview-features":
+			preview_features = true
 		elif arg == "--preview-drive":
 			preview_drive = true
 		elif arg == "--preview-drive-menu":
@@ -469,6 +480,8 @@ func _start_desktop_preview() -> void:
 	_build_palette()
 	_build_paint_ui()
 	_build_body_ui()
+	_build_features_ui()
+	_build_tuning_ui()
 	_build_calibration_ui()
 	_set_menu_detached(true)
 	_load_car(car_to_load)
@@ -510,6 +523,8 @@ func _start_desktop_preview() -> void:
 		_set_menu_open(true)
 		if preview_tuning:
 			_open_tuning()
+		if preview_features:
+			_open_features()
 		if preview_paint:
 			_open_paint()
 	if preview_doors:
@@ -593,7 +608,7 @@ func _update_hint() -> void:
 			var group_title := str(tuning_groups[tuning_group_index].get("title", ""))
 			hint_label.text = "Тюнинг: %s\nГруппа %d из %d · триггер — выбрать вариант\n«Назад» — к меню · ладонь вниз — закрыть" % [group_title, tuning_group_index + 1, tuning_groups.size()]
 	elif menu_open:
-		var detached_line := "\nМеню в мире — зажми триггер на фоне панели и тяни" if menu_detached else ""
+		var detached_line := "\nМеню в мире — граб за руку: поворот+сдвиг; триггер: сдвиг" if menu_detached else ""
 		var feats: PackedStringArray = []
 		if headlights_on:
 			feats.append("фары вкл")
@@ -611,7 +626,7 @@ func _update_hint() -> void:
 			ab_line = "\nA/B: цвет A записан — выбери второй и нажми A/B"
 		elif not ab_a.is_empty():
 			ab_line = "\nA/B: показан цвет %s — нажми для переключения" % ("B" if ab_show_b else "A")
-		hint_label.text = "%s · %s\nМашина · цвет · насыщенность · масштаб%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
+		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
 	else:
 		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину · два хвата — вращать" % [car_name, scale_labels[scale_index]]
 
@@ -919,7 +934,7 @@ func _build_palette() -> void:
 	palette_root.position = menu_anchor
 	camera.add_child(palette_root)
 
-	_add_pegboard_panel(palette_root, Vector2(0.82, 0.58), -0.09, menu_buttons)
+	_add_pegboard_panel(palette_root, Vector2(0.82, 0.40), -0.05, menu_buttons)
 
 	# Car selection row.
 	var car_btn_w := 0.14
@@ -936,68 +951,13 @@ func _build_palette() -> void:
 		car_buttons.append(button)
 		menu_buttons.append(button)
 
-	# Paint swatches.
-	var swatch_w := 0.045
-	var swatch_h := 0.045
-	var swatch_gap := 0.007
-	var swatch_total := float(colors.size()) * swatch_w + float(colors.size() - 1) * swatch_gap
-	var swatch_x0 := -swatch_total * 0.5 + swatch_w * 0.5
-	var swatch_y := 0.057
-	for i in range(colors.size()):
-		var color_i: Color = colors[i]
-		var button := _make_ui_button("Color_%d" % i, Vector2(swatch_w, swatch_h), color_i)
-		button.position = Vector3(swatch_x0 + float(i) * (swatch_w + swatch_gap), swatch_y, 0.0)
-		palette_root.add_child(button)
-		swatch_buttons.append(button)
-		menu_buttons.append(button)
-
-	var caption := Label3D.new()
-	caption.text = "Насыщенность"
-	caption.font_size = 24
-	caption.pixel_size = 0.00065
-	caption.outline_size = 3
-	caption.modulate = Color(1, 1, 1, 0.85)
-	caption.position = Vector3(0.0, 0.023, 0.006)
-	caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	palette_root.add_child(caption)
-
-	# Paint saturation row.
-	var sat_btn_w := 0.09
-	var sat_btn_h := 0.045
-	var sat_gap := 0.012
-	var sat_total := float(saturation_labels.size()) * sat_btn_w + float(saturation_labels.size() - 1) * sat_gap
-	var sat_x0 := -sat_total * 0.5 + sat_btn_w * 0.5
-	var sat_y := -0.012
-	for i in range(saturation_labels.size()):
-		var button := _make_ui_button("Sat_%d" % i, Vector2(sat_btn_w, sat_btn_h), Color(0.14, 0.16, 0.2, 1.0))
-		button.position = Vector3(sat_x0 + float(i) * (sat_btn_w + sat_gap), sat_y, 0.0)
-		_add_button_label(button, str(saturation_labels[i]), 26)
-		palette_root.add_child(button)
-		sat_buttons.append(button)
-		menu_buttons.append(button)
-
-	# Paint finish row.
-	var finish_btn_w := 0.10
-	var finish_btn_h := 0.04
-	var finish_gap := 0.008
-	var finish_total := float(finish_labels.size()) * finish_btn_w + float(finish_labels.size() - 1) * finish_gap
-	var finish_x0 := -finish_total * 0.5 + finish_btn_w * 0.5
-	var finish_y := -0.070
-	for i in range(finish_labels.size()):
-		var button := _make_ui_button("Finish_%d" % i, Vector2(finish_btn_w, finish_btn_h), Color(0.14, 0.16, 0.2, 1.0))
-		button.position = Vector3(finish_x0 + float(i) * (finish_btn_w + finish_gap), finish_y, 0.0)
-		_add_button_label(button, str(finish_labels[i]), 20)
-		palette_root.add_child(button)
-		finish_buttons.append(button)
-		menu_buttons.append(button)
-
-	# Scale presets.
+	# Scale presets. Swatches, saturation and finish live on the paint page now.
 	var scale_btn_w := 0.09
 	var scale_btn_h := 0.05
 	var scale_gap := 0.012
 	var scale_total := float(scale_labels.size()) * scale_btn_w + float(scale_labels.size() - 1) * scale_gap
 	var scale_x0 := -scale_total * 0.5 + scale_btn_w * 0.5
-	var scale_y := -0.122
+	var scale_y := 0.045
 	for i in range(scale_labels.size()):
 		var button := _make_ui_button("Scale_%d" % i, Vector2(scale_btn_w, scale_btn_h), Color(0.14, 0.16, 0.2, 1.0))
 		button.position = Vector3(scale_x0 + float(i) * (scale_btn_w + scale_gap), scale_y, 0.0)
@@ -1006,35 +966,26 @@ func _build_palette() -> void:
 		scale_buttons.append(button)
 		menu_buttons.append(button)
 
-	# Appearance extras row: headlights, tint, chrome delete, env brightness,
-	# colour A/B compare and the showroom turntable.
-	var feat_defs: Array = [
-		{"name": "FeatHeadlights", "w": 0.125},
-		{"name": "FeatTint", "w": 0.115},
-		{"name": "FeatChrome", "w": 0.125},
-		{"name": "FeatEnv", "w": 0.11},
-		{"name": "FeatAB", "w": 0.08},
-		{"name": "FeatTurntable", "w": 0.125},
+	# Sub-page navigation tiles: paint, features, body panels, tuning.
+	var nav_defs: Array = [
+		{"name": "PaintOpen", "text": "Окраска"},
+		{"name": "FeatOpen", "text": "Фичи"},
+		{"name": "BodyOpen", "text": "Кузов"},
+		{"name": "TuneOpen", "text": "Тюнинг"},
 	]
-	var feat_gap := 0.008
-	var feat_total := feat_gap * float(feat_defs.size() - 1)
-	for fd in feat_defs:
-		feat_total += float(fd["w"])
-	var feat_x := -feat_total * 0.5
-	for fd in feat_defs:
-		var fw := float(fd["w"])
-		var fbutton := _make_ui_button(str(fd["name"]), Vector2(fw, 0.042), Color(0.14, 0.16, 0.2, 1.0))
-		fbutton.position = Vector3(feat_x + fw * 0.5, -0.172, 0.0)
-		feature_labels[str(fd["name"])] = _add_button_label(fbutton, "", 16)
-		palette_root.add_child(fbutton)
-		menu_buttons.append(fbutton)
-		feat_x += fw + feat_gap
-	_update_feature_labels()
+	var nav_w := 0.16
+	var nav_gap := 0.02
+	var nav_x := -(nav_w * float(nav_defs.size()) + nav_gap * float(nav_defs.size() - 1)) * 0.5 + nav_w * 0.5
+	for nd in nav_defs:
+		var nav_button := _make_ui_button(str(nd["name"]), Vector2(nav_w, 0.045), Color(0.15, 0.22, 0.3, 1.0))
+		nav_button.position = Vector3(nav_x, -0.03, 0.0)
+		_add_button_label(nav_button, str(nd["text"]), 20)
+		palette_root.add_child(nav_button)
+		menu_buttons.append(nav_button)
+		nav_x += nav_w + nav_gap
 
-	# Action buttons: body panel, palette, floor calibration, start, reset, close.
+	# Action buttons: floor calibration, start, reset, close.
 	var actions: Array = [
-		{"name": "BodyOpen", "text": "Кузов", "w": 0.09},
-		{"name": "PaintOpen", "text": "Палитра", "w": 0.095},
 		{"name": "CalibOpen", "text": "Калибровка", "w": 0.15},
 		{"name": "StartStop", "text": "Старт", "w": 0.085},
 		{"name": "ResetCar", "text": "Сброс", "w": 0.085},
@@ -1044,7 +995,7 @@ func _build_palette() -> void:
 	for a in actions:
 		var w := float(a["w"])
 		var button := _make_ui_button(str(a["name"]), Vector2(w, 0.05), Color(0.14, 0.16, 0.2, 1.0))
-		button.position = Vector3(0.0, -0.222, 0.0)
+		button.position = Vector3(0.0, -0.16, 0.0)
 		var action_label := _add_button_label(button, str(a["text"]), 22)
 		if str(a["name"]) == "StartStop":
 			start_stop_label = action_label
@@ -1057,23 +1008,20 @@ func _build_palette() -> void:
 
 	# Detach the menu from the view, or pin it back to the view.
 	menu_pin_button = _make_ui_button("MenuPin", Vector2(0.24, 0.04), Color(0.15, 0.27, 0.22, 1.0))
-	menu_pin_button.position = Vector3(0.0, -0.272, 0.0)
+	menu_pin_button.position = Vector3(-0.21, -0.19, 0.0)
 	menu_pin_label = _add_button_label(menu_pin_button, "Открепить", 20)
 	palette_root.add_child(menu_pin_button)
 	menu_buttons.append(menu_pin_button)
 
 	# Developer credit / contact button (opens Telegram).
 	var dev_button := _make_ui_button("DeveloperTelegram", Vector2(0.40, 0.04), Color(0.10, 0.17, 0.26, 1.0))
-	dev_button.position = Vector3(0.0, -0.320, 0.0)
+	dev_button.position = Vector3(0.13, -0.19, 0.0)
 	_add_button_label(dev_button, "Разработчик: Телеграмм " + DEVELOPER_TELEGRAM, 20)
 	palette_root.add_child(dev_button)
 	menu_buttons.append(dev_button)
 
-	swatch_highlight = _make_highlight(Vector3(swatch_w + 0.012, swatch_h + 0.012, 0.002))
 	scale_highlight = _make_highlight(Vector3(scale_btn_w + 0.012, scale_btn_h + 0.012, 0.002))
 	car_highlight = _make_highlight(Vector3(car_btn_w + 0.012, car_btn_h + 0.012, 0.002))
-	sat_highlight = _make_highlight(Vector3(sat_btn_w + 0.012, sat_btn_h + 0.012, 0.002))
-	finish_highlight = _make_highlight(Vector3(finish_btn_w + 0.008, finish_btn_h + 0.012, 0.002))
 	_update_palette_highlight()
 
 
@@ -1083,17 +1031,33 @@ func _build_paint_ui() -> void:
 	paint_root.position = menu_anchor + Vector3(0.0, 0.01, 0.0)
 	camera.add_child(paint_root)
 
-	_add_pegboard_panel(paint_root, Vector2(0.92, 0.74), -0.085, paint_buttons)
+	_add_pegboard_panel(paint_root, Vector2(0.92, 0.67), -0.10, paint_buttons)
 
-	_make_ui_label(paint_root, "Цвет и покрытие", 28, Vector3(0.0, 0.228, 0.006), 0.0007, Color(1, 1, 1, 0.95))
-	paint_name_label = _make_ui_label(paint_root, "Пресет", 22, Vector3(0.21, 0.16, 0.006), 0.00065, Color(1, 1, 1, 0.95))
+	_make_ui_label(paint_root, "Цвет и покрытие", 28, Vector3(0.0, 0.215, 0.006), 0.0007, Color(1, 1, 1, 0.95))
+
+	# Quick colour swatches (moved from the main page).
+	var swatch_w := 0.045
+	var swatch_h := 0.045
+	var swatch_gap := 0.007
+	var swatch_total := float(colors.size()) * swatch_w + float(colors.size() - 1) * swatch_gap
+	var swatch_x0 := -swatch_total * 0.5 + swatch_w * 0.5
+	for i in range(colors.size()):
+		var color_i: Color = colors[i]
+		var swatch_button := _make_ui_button("Color_%d" % i, Vector2(swatch_w, swatch_h), color_i)
+		swatch_button.position = Vector3(swatch_x0 + float(i) * (swatch_w + swatch_gap), 0.195, 0.0)
+		paint_root.add_child(swatch_button)
+		swatch_buttons.append(swatch_button)
+		paint_buttons.append(swatch_button)
+	swatch_highlight = _make_highlight(Vector3(swatch_w + 0.012, swatch_h + 0.012, 0.002), paint_root)
+
+	paint_name_label = _make_ui_label(paint_root, "Пресет", 22, Vector3(0.24, 0.05, 0.006), 0.00065, Color(1, 1, 1, 0.95))
 
 	var preview_border := MeshInstance3D.new()
 	var border_box := BoxMesh.new()
 	border_box.size = Vector3(0.185, 0.095, 0.004)
 	preview_border.mesh = border_box
 	preview_border.material_override = _make_ui_material(Color(0.85, 0.87, 0.9, 1.0), false)
-	preview_border.position = Vector3(0.21, 0.085, 0.002)
+	preview_border.position = Vector3(0.24, 0.115, 0.002)
 	paint_root.add_child(preview_border)
 
 	var preview := MeshInstance3D.new()
@@ -1102,7 +1066,7 @@ func _build_paint_ui() -> void:
 	preview.mesh = preview_box
 	paint_color_preview_mat = _make_ui_material(Color.WHITE, false)
 	preview.material_override = paint_color_preview_mat
-	preview.position = Vector3(0.21, 0.085, 0.006)
+	preview.position = Vector3(0.24, 0.115, 0.006)
 	paint_root.add_child(preview)
 
 	var wheel := Node3D.new()
@@ -1127,7 +1091,7 @@ func _build_paint_ui() -> void:
 	var wheel_body := StaticBody3D.new()
 	wheel_body.name = "PaintWheelPick"
 	var wheel_shape := BoxShape3D.new()
-	wheel_shape.size = Vector3(paint_wheel_radius * 2.18, paint_wheel_radius * 2.18, 0.02)
+	wheel_shape.size = Vector3(paint_wheel_radius * 2.0, paint_wheel_radius * 2.0, 0.02)
 	var wheel_col := CollisionShape3D.new()
 	wheel_col.shape = wheel_shape
 	wheel_body.add_child(wheel_col)
@@ -1192,6 +1156,22 @@ void fragment() {
 	paint_value_marker.position = Vector3(paint_value_center.x, paint_value_center.y, 0.016)
 	paint_root.add_child(paint_value_marker)
 
+	# Saturation row (moved from the main page).
+	_make_ui_label(paint_root, "Насыщенность", 18, Vector3(0.0, -0.068, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	var sat_btn_w := 0.09
+	var sat_btn_h := 0.045
+	var sat_gap := 0.012
+	var sat_total := float(saturation_labels.size()) * sat_btn_w + float(saturation_labels.size() - 1) * sat_gap
+	var sat_x0 := -sat_total * 0.5 + sat_btn_w * 0.5
+	for i in range(saturation_labels.size()):
+		var sat_button := _make_ui_button("Sat_%d" % i, Vector2(sat_btn_w, sat_btn_h), Color(0.14, 0.16, 0.2, 1.0))
+		sat_button.position = Vector3(sat_x0 + float(i) * (sat_btn_w + sat_gap), -0.095, 0.0)
+		_add_button_label(sat_button, str(saturation_labels[i]), 26)
+		paint_root.add_child(sat_button)
+		sat_buttons.append(sat_button)
+		paint_buttons.append(sat_button)
+	sat_highlight = _make_highlight(Vector3(sat_btn_w + 0.012, sat_btn_h + 0.012, 0.002), paint_root)
+
 	var finish_w := 0.12
 	var finish_h := 0.04
 	var finish_gap := 0.01
@@ -1199,7 +1179,7 @@ void fragment() {
 	var finish_x0 := -finish_total * 0.5 + finish_w * 0.5
 	for i in range(finish_labels.size()):
 		var button := _make_ui_button("PaintFinish_%d" % i, Vector2(finish_w, finish_h), Color(0.14, 0.16, 0.2, 1.0))
-		button.position = Vector3(finish_x0 + float(i) * (finish_w + finish_gap), -0.118, 0.0)
+		button.position = Vector3(finish_x0 + float(i) * (finish_w + finish_gap), -0.15, 0.0)
 		_add_button_label(button, str(finish_labels[i]), 20)
 		paint_root.add_child(button)
 		paint_finish_buttons.append(button)
@@ -1215,7 +1195,7 @@ void fragment() {
 		var preset: Dictionary = paint_presets[i]
 		var preset_color: Color = preset["color"]
 		var button := _make_ui_button("PaintPreset_%d" % i, Vector2(preset_w, preset_h), preset_color)
-		button.position = Vector3(preset_x0 + float(i) * (preset_w + preset_gap), -0.176, 0.0)
+		button.position = Vector3(preset_x0 + float(i) * (preset_w + preset_gap), -0.21, 0.0)
 		var preset_label := _add_button_label(button, str(preset["name"]), 18)
 		if preset_color.get_luminance() > 0.52:
 			preset_label.modulate = Color(0.05, 0.05, 0.06, 1.0)
@@ -1224,7 +1204,7 @@ void fragment() {
 		paint_buttons.append(button)
 
 	# Full-look packages: colour + finish + tint + chrome + headlights at once.
-	_make_ui_label(paint_root, "Комплекты", 18, Vector3(0.0, -0.208, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	_make_ui_label(paint_root, "Комплекты", 18, Vector3(0.0, -0.25, 0.006), 0.00055, Color(1, 1, 1, 0.85))
 	var pack_w := 0.155
 	var pack_h := 0.04
 	var pack_gap := 0.012
@@ -1233,13 +1213,13 @@ void fragment() {
 	for i in range(paint_packages.size()):
 		var pack: Dictionary = paint_packages[i]
 		var pack_button := _make_ui_button("Pack_%d" % i, Vector2(pack_w, pack_h), Color(0.14, 0.16, 0.2, 1.0))
-		pack_button.position = Vector3(pack_x0 + float(i) * (pack_w + pack_gap), -0.238, 0.0)
+		pack_button.position = Vector3(pack_x0 + float(i) * (pack_w + pack_gap), -0.28, 0.0)
 		_add_button_label(pack_button, str(pack["name"]), 18)
 		paint_root.add_child(pack_button)
 		paint_buttons.append(pack_button)
 
 	# Interior trim presets: leather and interior plastics recoloured at once.
-	_make_ui_label(paint_root, "Салон", 18, Vector3(0.0, -0.268, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	_make_ui_label(paint_root, "Салон", 18, Vector3(0.0, -0.32, 0.006), 0.00055, Color(1, 1, 1, 0.85))
 	var int_w := 0.15
 	var int_h := 0.04
 	var int_gap := 0.012
@@ -1247,19 +1227,19 @@ void fragment() {
 	var int_x0 := -int_total * 0.5 + int_w * 0.5
 	for i in range(interior_presets.size()):
 		var int_button := _make_ui_button("InteriorPreset_%d" % i, Vector2(int_w, int_h), Color(0.14, 0.16, 0.2, 1.0))
-		int_button.position = Vector3(int_x0 + float(i) * (int_w + int_gap), -0.296, 0.0)
+		int_button.position = Vector3(int_x0 + float(i) * (int_w + int_gap), -0.35, 0.0)
 		_add_button_label(int_button, str(interior_presets[i]["name"]), 18)
 		paint_root.add_child(int_button)
 		paint_buttons.append(int_button)
 
 	var back_button := _make_ui_button("PaintBack", Vector2(0.15, 0.04), Color(0.14, 0.16, 0.2, 1.0))
-	back_button.position = Vector3(-0.13, -0.34, 0.0)
+	back_button.position = Vector3(-0.13, -0.41, 0.0)
 	_add_button_label(back_button, "Назад", 22)
 	paint_root.add_child(back_button)
 	paint_buttons.append(back_button)
 
 	var reset_button := _make_ui_button("PaintReset", Vector2(0.15, 0.04), Color(0.14, 0.16, 0.2, 1.0))
-	reset_button.position = Vector3(0.13, -0.34, 0.0)
+	reset_button.position = Vector3(0.13, -0.41, 0.0)
 	_add_button_label(reset_button, "Сброс", 22)
 	paint_root.add_child(reset_button)
 	paint_buttons.append(reset_button)
@@ -1304,6 +1284,49 @@ func _build_body_ui() -> void:
 
 	body_root.visible = false
 	_update_body_ui()
+
+
+func _build_features_ui() -> void:
+	feat_root = Node3D.new()
+	feat_root.name = "FeaturesPanel"
+	feat_root.position = menu_anchor
+	camera.add_child(feat_root)
+
+	_add_pegboard_panel(feat_root, Vector2(0.78, 0.20), 0.0, feat_buttons)
+	_make_ui_label(feat_root, "Фичи", 24, Vector3(0.0, 0.075, 0.006), 0.00065, Color(1, 1, 1, 0.95))
+
+	# Appearance extras: headlights, tint, chrome delete, env brightness,
+	# colour A/B compare and the showroom turntable.
+	var feat_defs: Array = [
+		{"name": "FeatHeadlights", "w": 0.125},
+		{"name": "FeatTint", "w": 0.115},
+		{"name": "FeatChrome", "w": 0.125},
+		{"name": "FeatEnv", "w": 0.11},
+		{"name": "FeatAB", "w": 0.08},
+		{"name": "FeatTurntable", "w": 0.125},
+	]
+	var feat_gap := 0.008
+	var feat_total := feat_gap * float(feat_defs.size() - 1)
+	for fd in feat_defs:
+		feat_total += float(fd["w"])
+	var feat_x := -feat_total * 0.5
+	for fd in feat_defs:
+		var fw := float(fd["w"])
+		var fbutton := _make_ui_button(str(fd["name"]), Vector2(fw, 0.042), Color(0.14, 0.16, 0.2, 1.0))
+		fbutton.position = Vector3(feat_x + fw * 0.5, 0.01, 0.0)
+		feature_labels[str(fd["name"])] = _add_button_label(fbutton, "", 16)
+		feat_root.add_child(fbutton)
+		feat_buttons.append(fbutton)
+		feat_x += fw + feat_gap
+	_update_feature_labels()
+
+	var back_button := _make_ui_button("FeatBack", Vector2(0.16, 0.04), Color(0.14, 0.16, 0.2, 1.0))
+	back_button.position = Vector3(0.0, -0.065, 0.0)
+	_add_button_label(back_button, "Назад", 22)
+	feat_root.add_child(back_button)
+	feat_buttons.append(back_button)
+
+	feat_root.visible = false
 
 
 func _make_pegboard_texture(width_m: float, height_m: float) -> ImageTexture:
@@ -1546,9 +1569,6 @@ func _update_palette_highlight() -> void:
 	if sat_highlight != null and saturation_index >= 0 and saturation_index < sat_buttons.size():
 		var p := sat_buttons[saturation_index].position
 		sat_highlight.position = Vector3(p.x, p.y, -0.005)
-	if finish_highlight != null and finish_index >= 0 and finish_index < finish_buttons.size():
-		var p := finish_buttons[finish_index].position
-		finish_highlight.position = Vector3(p.x, p.y, -0.005)
 
 
 func _click_ray(ray: RayCast3D) -> void:
@@ -1598,6 +1618,12 @@ func _click_ray(ray: RayCast3D) -> void:
 		_open_paint()
 	elif collider_name == "PaintBack":
 		_paint_back()
+	elif collider_name == "FeatOpen":
+		_open_features()
+	elif collider_name == "FeatBack":
+		_features_back()
+	elif collider_name == "TuneOpen":
+		_open_tuning()
 	elif collider_name == "PaintReset":
 		_reset_paint_color()
 	elif collider_name == "PaintWheelPick":
@@ -1620,8 +1646,6 @@ func _click_ray(ray: RayCast3D) -> void:
 		_set_car(int(collider_name.trim_prefix("Car_")))
 	elif collider_name.begins_with("Sat_"):
 		_set_saturation(int(collider_name.trim_prefix("Sat_")))
-	elif collider_name.begins_with("Finish_"):
-		_set_finish(int(collider_name.trim_prefix("Finish_")))
 	elif collider_name.begins_with("Color_"):
 		_set_color(int(collider_name.trim_prefix("Color_")))
 	elif collider_name.begins_with("Scale_"):
@@ -1961,6 +1985,8 @@ func _menu_roots() -> Array:
 		roots.append({"node": paint_root, "offset": Vector3(0.0, 0.01, 0.0)})
 	if body_root != null:
 		roots.append({"node": body_root, "offset": Vector3.ZERO})
+	if feat_root != null:
+		roots.append({"node": feat_root, "offset": Vector3.ZERO})
 	if tuning_root != null:
 		roots.append({"node": tuning_root, "offset": Vector3(0.0, -0.09, 0.0)})
 	return roots
@@ -2020,11 +2046,19 @@ func _update_menu_drag() -> void:
 			var ray: RayCast3D = left_ray if side == "left" else right_ray
 			if controller == null or ray == null:
 				continue
-			var held := controller.get_float("grip") > 0.5 or controller.get_float("trigger") > 0.5
-			if held and ray.is_colliding() and _collider_is_menu(ray.get_collider()):
+			var grip_held := controller.get_float("grip") > 0.5
+			var trigger_held := controller.get_float("trigger") > 0.5
+			if not (grip_held or trigger_held):
+				continue
+			if ray.is_colliding() and _collider_is_menu(ray.get_collider()):
 				menu_drag_side = side
+				# Grip grabs the panel rigidly, so it follows the hand rotation
+				# as well; the trigger only slides it.
+				menu_drag_mode = "hold" if grip_held else "slide"
 				menu_drag_controller_start = controller.global_position
+				menu_drag_ctrl_start = controller.global_transform
 				menu_drag_anchor_start = menu_world_anchor.global_position
+				menu_drag_anchor_start_tf = menu_world_anchor.global_transform
 				break
 	if menu_drag_side == "":
 		return
@@ -2033,7 +2067,11 @@ func _update_menu_drag() -> void:
 	if not held:
 		menu_drag_side = ""
 		return
-	menu_world_anchor.global_position = menu_drag_anchor_start + (active_controller.global_position - menu_drag_controller_start)
+	if menu_drag_mode == "hold":
+		var delta := active_controller.global_transform * menu_drag_ctrl_start.inverse()
+		menu_world_anchor.global_transform = delta * menu_drag_anchor_start_tf
+	else:
+		menu_world_anchor.global_position = menu_drag_anchor_start + (active_controller.global_position - menu_drag_controller_start)
 
 
 func _layout_action_buttons() -> void:
@@ -2055,7 +2093,7 @@ func _layout_action_buttons() -> void:
 			continue
 		var w := float(a["width"])
 		b.position.x = x + w * 0.5
-		b.position.y = -0.222
+		b.position.y = -0.105
 		x += w + gap
 
 
@@ -2064,6 +2102,7 @@ func _apply_menu_view() -> void:
 	var show_main := active and menu_mode == "main"
 	var show_paint := active and menu_mode == "paint"
 	var show_body := active and menu_mode == "body"
+	var show_feat := active and menu_mode == "features"
 	if palette_root != null:
 		palette_root.visible = show_main
 	_set_button_layer(menu_buttons, 1 if show_main else 0)
@@ -2075,6 +2114,9 @@ func _apply_menu_view() -> void:
 	if body_root != null:
 		body_root.visible = show_body
 		_set_button_layer(body_buttons, 1 if show_body else 0)
+	if feat_root != null:
+		feat_root.visible = show_feat
+		_set_button_layer(feat_buttons, 1 if show_feat else 0)
 	if tuning_root != null:
 		tuning_root.visible = active and menu_mode == "tuning"
 	_refresh_tuning_ui()
@@ -2093,6 +2135,16 @@ func _open_paint() -> void:
 
 
 func _paint_back() -> void:
+	menu_mode = "main"
+	_apply_menu_view()
+
+
+func _open_features() -> void:
+	menu_mode = "features"
+	_apply_menu_view()
+
+
+func _features_back() -> void:
 	menu_mode = "main"
 	_apply_menu_view()
 
@@ -3153,9 +3205,16 @@ func _collect_interior_materials(root: Node3D) -> void:
 				continue
 			var b := mat as BaseMaterial3D
 			var nm := str(b.resource_name).to_lower()
-			if not (nm.contains("interior") or nm.contains("leather")):
-				continue
 			if nm.begins_with("light_") or nm.begins_with("glass_") or nm.begins_with("tire_"):
+				continue
+			if nm.contains("belt"):
+				continue
+			var matched := false
+			for key in INTERIOR_NAME_KEYS:
+				if nm.contains(key):
+					matched = true
+					break
+			if not matched:
 				continue
 			var id := b.get_instance_id()
 			if seen.has(id):
