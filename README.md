@@ -158,9 +158,10 @@ Pico-плагин, отключает Meta-плагин и убирает Oculus
 `/interaction_profiles/bytedance/pico4_controller` (Pico 4 / 4 Ultra). Сборка:
 `--export-debug "Pico" build/MRAutoViewer-Pico.apk`.
 
-Pico-APK в релиз не входит. При экспорте Pico нужно временно отключить project setting
-`xr/openxr/extensions/meta/passthrough`: на Pico 4 Ultra он конфликтует с нативной
-alpha-blend камерой. Passthrough на Pico 4 Ultra в этой версии не работает.
+Pico-APK в релиз не входит. Настройка `xr/openxr/extensions/meta/passthrough` выключена
+в `project.godot`: на Pico 4 Ultra она конфликтует с нативной alpha-blend камерой.
+Passthrough работает через стандартный OpenXR alpha-blend (`environment_blend_mode=2`),
+поэтому настройка отключена для обоих шлемов — на Quest это не влияет.
 
 ### Проверка на ПК без шлема
 
