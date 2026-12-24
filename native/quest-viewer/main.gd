@@ -261,6 +261,16 @@ var paint_packages: Array = [
 	{"name": "Хром-люкс", "color": Color(0.76, 0.77, 0.79), "finish": 4, "tint": 1, "chrome": false, "lights": true},
 	{"name": "Ночной", "color": Color(0.012, 0.04, 0.14), "finish": 3, "tint": 2, "chrome": true, "lights": true},
 ]
+var interior_materials: Array = []
+var interior_originals: Dictionary = {}
+var interior_index := 0
+var interior_presets: Array = [
+	{"name": "Завод", "color": null},
+	{"name": "Чёрный", "color": Color(0.045, 0.045, 0.05)},
+	{"name": "Бежевый", "color": Color(0.72, 0.65, 0.52)},
+	{"name": "Коричневый", "color": Color(0.30, 0.17, 0.10)},
+	{"name": "Красный", "color": Color(0.40, 0.04, 0.06)},
+]
 
 @onready var camera: XRCamera3D = $XROrigin3D/XRCamera3D
 @onready var left_controller: XRController3D = $XROrigin3D/LeftController
@@ -290,6 +300,8 @@ func _ready() -> void:
 	_build_paint_ui()
 	_build_body_ui()
 	_build_calibration_ui()
+	# GUI живёт в мире, а не в голове: позицию меняет перетаскивание триггером.
+	_set_menu_detached(true)
 	_load_car(0)
 	_enter_calibration()
 
@@ -458,6 +470,7 @@ func _start_desktop_preview() -> void:
 	_build_paint_ui()
 	_build_body_ui()
 	_build_calibration_ui()
+	_set_menu_detached(true)
 	_load_car(car_to_load)
 	if preview_color >= 0:
 		_set_color(preview_color)
@@ -580,7 +593,7 @@ func _update_hint() -> void:
 			var group_title := str(tuning_groups[tuning_group_index].get("title", ""))
 			hint_label.text = "Тюнинг: %s\nГруппа %d из %d · триггер — выбрать вариант\n«Назад» — к меню · ладонь вниз — закрыть" % [group_title, tuning_group_index + 1, tuning_groups.size()]
 	elif menu_open:
-		var detached_line := "\nМеню откреплено — хват на меню перемещает его" if menu_detached else ""
+		var detached_line := "\nМеню в мире — зажми триггер на фоне панели и тяни" if menu_detached else ""
 		var feats: PackedStringArray = []
 		if headlights_on:
 			feats.append("фары вкл")
@@ -588,6 +601,8 @@ func _update_hint() -> void:
 			feats.append("тон %s" % str(tint_labels[tint_index]))
 		if chrome_deleted:
 			feats.append("хром стёрт")
+		if interior_index > 0:
+			feats.append("салон %s" % str(interior_presets[interior_index]["name"]))
 		if turntable_on:
 			feats.append("поворотный стол")
 		var feat_line := ("\nАктивно: " + ", ".join(feats)) if not feats.is_empty() else ""
@@ -1068,7 +1083,7 @@ func _build_paint_ui() -> void:
 	paint_root.position = menu_anchor + Vector3(0.0, 0.01, 0.0)
 	camera.add_child(paint_root)
 
-	_add_pegboard_panel(paint_root, Vector2(0.92, 0.64), -0.045, paint_buttons)
+	_add_pegboard_panel(paint_root, Vector2(0.92, 0.74), -0.085, paint_buttons)
 
 	_make_ui_label(paint_root, "Цвет и покрытие", 28, Vector3(0.0, 0.228, 0.006), 0.0007, Color(1, 1, 1, 0.95))
 	paint_name_label = _make_ui_label(paint_root, "Пресет", 22, Vector3(0.21, 0.16, 0.006), 0.00065, Color(1, 1, 1, 0.95))
@@ -1223,14 +1238,28 @@ void fragment() {
 		paint_root.add_child(pack_button)
 		paint_buttons.append(pack_button)
 
+	# Interior trim presets: leather and interior plastics recoloured at once.
+	_make_ui_label(paint_root, "Салон", 18, Vector3(0.0, -0.268, 0.006), 0.00055, Color(1, 1, 1, 0.85))
+	var int_w := 0.15
+	var int_h := 0.04
+	var int_gap := 0.012
+	var int_total := int_w * float(interior_presets.size()) + int_gap * float(interior_presets.size() - 1)
+	var int_x0 := -int_total * 0.5 + int_w * 0.5
+	for i in range(interior_presets.size()):
+		var int_button := _make_ui_button("InteriorPreset_%d" % i, Vector2(int_w, int_h), Color(0.14, 0.16, 0.2, 1.0))
+		int_button.position = Vector3(int_x0 + float(i) * (int_w + int_gap), -0.296, 0.0)
+		_add_button_label(int_button, str(interior_presets[i]["name"]), 18)
+		paint_root.add_child(int_button)
+		paint_buttons.append(int_button)
+
 	var back_button := _make_ui_button("PaintBack", Vector2(0.15, 0.04), Color(0.14, 0.16, 0.2, 1.0))
-	back_button.position = Vector3(-0.13, -0.292, 0.0)
+	back_button.position = Vector3(-0.13, -0.34, 0.0)
 	_add_button_label(back_button, "Назад", 22)
 	paint_root.add_child(back_button)
 	paint_buttons.append(back_button)
 
 	var reset_button := _make_ui_button("PaintReset", Vector2(0.15, 0.04), Color(0.14, 0.16, 0.2, 1.0))
-	reset_button.position = Vector3(0.13, -0.292, 0.0)
+	reset_button.position = Vector3(0.13, -0.34, 0.0)
 	_add_button_label(reset_button, "Сброс", 22)
 	paint_root.add_child(reset_button)
 	paint_buttons.append(reset_button)
@@ -1611,6 +1640,8 @@ func _click_ray(ray: RayCast3D) -> void:
 		_toggle_turntable()
 	elif collider_name.begins_with("Pack_"):
 		_apply_paint_package(int(collider_name.trim_prefix("Pack_")))
+	elif collider_name.begins_with("InteriorPreset_"):
+		_set_interior_preset(int(collider_name.trim_prefix("InteriorPreset_")))
 	elif collider_name == "DeveloperTelegram":
 		_open_developer_telegram()
 
@@ -1944,6 +1975,9 @@ func _set_menu_detached(detached: bool) -> void:
 			menu_world_anchor = Node3D.new()
 			menu_world_anchor.name = "MenuWorldAnchor"
 			add_child(menu_world_anchor)
+		if palette_root != null:
+			# Anchor sits at the panel centre so dragging moves the whole GUI.
+			menu_world_anchor.global_transform = palette_root.global_transform
 		for entry in _menu_roots():
 			var node: Node3D = entry["node"]
 			if node != null and node.get_parent() != menu_world_anchor:
@@ -1986,7 +2020,8 @@ func _update_menu_drag() -> void:
 			var ray: RayCast3D = left_ray if side == "left" else right_ray
 			if controller == null or ray == null:
 				continue
-			if controller.get_float("grip") > 0.5 and ray.is_colliding() and _collider_is_menu(ray.get_collider()):
+			var held := controller.get_float("grip") > 0.5 or controller.get_float("trigger") > 0.5
+			if held and ray.is_colliding() and _collider_is_menu(ray.get_collider()):
 				menu_drag_side = side
 				menu_drag_controller_start = controller.global_position
 				menu_drag_anchor_start = menu_world_anchor.global_position
@@ -1994,7 +2029,8 @@ func _update_menu_drag() -> void:
 	if menu_drag_side == "":
 		return
 	var active_controller: XRController3D = left_controller if menu_drag_side == "left" else right_controller
-	if active_controller == null or active_controller.get_float("grip") <= 0.5:
+	var held := active_controller != null and (active_controller.get_float("grip") > 0.5 or active_controller.get_float("trigger") > 0.5)
+	if not held:
 		menu_drag_side = ""
 		return
 	menu_world_anchor.global_position = menu_drag_anchor_start + (active_controller.global_position - menu_drag_controller_start)
@@ -2832,9 +2868,11 @@ func _load_car(index: int, keep_current_pose := false) -> void:
 	_collect_light_materials(inst)
 	_collect_glass_materials(inst)
 	_collect_chrome_materials(inst)
+	_collect_interior_materials(inst)
 	_apply_tint()
 	_apply_chrome()
 	_apply_headlights()
+	_apply_interior()
 	finish_index = 0
 	_apply_color()
 	_apply_scale()
@@ -3097,6 +3135,53 @@ func _collect_chrome_materials(root: Node3D) -> void:
 			chrome_base[id] = {"albedo": b.albedo_color, "metallic": b.metallic, "roughness": b.roughness}
 			chrome_materials.append(b)
 	print("Chrome materials: ", chrome_materials.size())
+
+
+func _collect_interior_materials(root: Node3D) -> void:
+	# Cabin trim: leather and interior plastics recoloured by the "Салон" presets.
+	interior_materials.clear()
+	var seen: Dictionary = {}
+	for node in root.find_children("*", "MeshInstance3D", true, false):
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for s in range(mi.mesh.get_surface_count()):
+			var mat: Material = mi.get_active_material(s)
+			if mat == null:
+				mat = mi.mesh.surface_get_material(s)
+			if not (mat is BaseMaterial3D):
+				continue
+			var b := mat as BaseMaterial3D
+			var nm := str(b.resource_name).to_lower()
+			if not (nm.contains("interior") or nm.contains("leather")):
+				continue
+			if nm.begins_with("light_") or nm.begins_with("glass_") or nm.begins_with("tire_"):
+				continue
+			var id := b.get_instance_id()
+			if seen.has(id):
+				continue
+			seen[id] = true
+			if not interior_originals.has(id):
+				interior_originals[id] = b.albedo_color
+			interior_materials.append(b)
+	print("Interior materials: ", interior_materials.size())
+
+
+func _set_interior_preset(index: int) -> void:
+	interior_index = clampi(index, 0, interior_presets.size() - 1)
+	_apply_interior()
+
+
+func _apply_interior() -> void:
+	for m in interior_materials:
+		var b := m as BaseMaterial3D
+		if b == null:
+			continue
+		if interior_index == 0:
+			if interior_originals.has(b.get_instance_id()):
+				b.albedo_color = interior_originals[b.get_instance_id()]
+		else:
+			b.albedo_color = interior_presets[interior_index]["color"]
 
 
 func _current_paint_color() -> Color:
