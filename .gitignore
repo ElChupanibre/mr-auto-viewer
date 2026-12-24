@@ -5,6 +5,8 @@
 **/android/
 *.apk
 *.aab
+# Local GitHub-release staging (APKs, checksums, release text)
+release/
 
 # Local-only source material and extracted GTA data
 extracted/
