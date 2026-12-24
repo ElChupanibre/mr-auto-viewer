@@ -15,11 +15,13 @@ extends "res://addons/common/start_xr.gd"
 # panel adds full-look packages (colour + finish + tint + chrome + lights).
 
 var cars: Array = [
-	{"name": "Chrysler 300C SRT8", "short": "300C", "file": "res://models/chry300.glb", "length": 4.999, "wheelbase": 3.048},
-	{"name": "Chrysler 300C SRT8 (GL)", "short": "GL", "file": "res://models/chry300gl.glb", "length": 4.999, "wheelbase": 3.048},
-	{"name": "Mercedes-AMG CLK63 (W209)", "short": "CLK63", "file": "res://models/clk63.glb", "length": 4.638, "wheelbase": 2.715},
-	{"name": "Lada Granta FL", "short": "Granta", "file": "res://models/granta.glb", "length": 4.268, "wheelbase": 2.476},
-	{"name": "Dodge Magnum SRT8", "short": "Magnum", "file": "res://models/magnum.glb", "length": 5.021, "wheelbase": 3.048},
+	{"name": "Chrysler 300C SRT8", "short": "300C", "file": "res://models/chry300.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048},
+	{"name": "Chrysler 300C SRT8 (GL)", "short": "GL", "file": "res://models/chry300gl.glb", "length": 4.999, "width": 1.882, "height": 1.471, "wheelbase": 3.048},
+	{"name": "Mercedes-AMG CLK63 (W209)", "short": "CLK63", "file": "res://models/clk63.glb", "length": 4.638, "width": 1.740, "height": 1.405, "wheelbase": 2.715},
+	{"name": "Lada Granta FL", "short": "Granta", "file": "res://models/granta.glb", "length": 4.268, "width": 1.700, "height": 1.500, "wheelbase": 2.476},
+	{"name": "Dodge Magnum SRT8", "short": "Magnum", "file": "res://models/magnum.glb", "length": 5.021, "width": 1.882, "height": 1.481, "wheelbase": 3.048},
+	{"name": "Kawasaki Ninja H2R", "short": "H2R", "file": "res://models/ninjah2.glb", "length": 2.07, "width": 0.77, "height": 1.16, "wheelbase": 1.45},
+	{"name": "Ferrari 248 F1", "short": "F248", "file": "res://models/f248.glb", "length": 4.545, "width": 1.796, "height": 0.959, "wheelbase": 3.05},
 ]
 
 var saturation_levels: Array = [0.0, 0.25, 0.5, 0.75, 1.0]
@@ -89,6 +91,10 @@ var colors: Array = [
 	Color8(75, 42, 122),
 	Color8(90, 95, 102),
 ]
+var color_labels: Array = [
+	"Бордовый", "Красный", "Белый", "Чёрный", "Серебристый", "Синий",
+	"Зелёный", "Жёлтый", "Оранжевый", "Фиолетовый", "Серый",
+]
 
 var scale_labels: Array = ["1:1", "1:2", "1:5", "1:10", "1:18"]
 var scale_factors: Array = [1.0, 0.5, 0.2, 0.1, 1.0 / 18.0]
@@ -141,6 +147,10 @@ const HOOD_OPEN_ANGLE := 1.10
 const TRUNK_OPEN_ANGLE := -1.00
 # Manual floor movement is deliberately independent of the chosen model scale.
 const MANUAL_MOVE_SPEED := 1.6
+# The calibration plane is virtual: it can be lifted to a table or shelf.
+const FLOOR_MIN_Y := -0.5
+const FLOOR_MAX_Y := 3.0
+const TABLE_HEIGHT := 0.75
 # Driving is independent of scale too; these are the values previously used at 1:1.
 const DRIVE_MAX_FORWARD := 12.0
 const DRIVE_MAX_REVERSE := 4.0
@@ -172,6 +182,9 @@ var frames_since_load := 0
 var desktop_preview := false
 var calibration_mode := false
 var floor_y := 0.0
+var floor_mode := "floor"
+var floor_saved_height := 0.0
+var table_saved_height := TABLE_HEIGHT
 var calibration_root: Node3D
 var calibration_buttons: Array[StaticBody3D] = []
 var floor_grid: MeshInstance3D
@@ -240,6 +253,15 @@ var body_doors_label: Label3D
 var body_hood_label: Label3D
 var body_trunk_label: Label3D
 var finish_index := 0
+
+# Soft contact shadow per slot and the optional camera-attached data card.
+var shadow_material: StandardMaterial3D
+var shadow_texture: Texture2D
+var info_root: Node3D
+var info_title_label: Label3D
+var info_body_label: Label3D
+var info_swatch_mat: StandardMaterial3D
+var info_enabled := false
 
 # Appearance extras (main menu row + paint panel packages).
 var headlights_on := false
@@ -341,6 +363,7 @@ func _ready() -> void:
 	_build_body_ui()
 	_build_features_ui()
 	_build_spawn_ui()
+	_build_info_ui()
 	_build_tuning_ui()
 	_build_calibration_ui()
 	_apply_menu_overlay()
@@ -454,6 +477,7 @@ func _start_desktop_preview() -> void:
 	var preview_body := false
 	var preview_deselect := false
 	var preview_spawn := 1
+	var preview_info := false
 	var shot_path := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preview-car="):
@@ -506,6 +530,8 @@ func _start_desktop_preview() -> void:
 			preview_spawn = int(arg.trim_prefix("--preview-spawn="))
 		elif arg == "--preview-nosnap":
 			floor_snap_on = false
+		elif arg == "--preview-info":
+			preview_info = true
 		elif arg.begins_with("--preview-drive-throttle="):
 			preview_drive_throttle = float(arg.trim_prefix("--preview-drive-throttle="))
 		elif arg.begins_with("--preview-tuning-group="):
@@ -528,6 +554,7 @@ func _start_desktop_preview() -> void:
 	_build_body_ui()
 	_build_features_ui()
 	_build_spawn_ui()
+	_build_info_ui()
 	_build_tuning_ui()
 	_build_calibration_ui()
 	_apply_menu_overlay()
@@ -591,6 +618,8 @@ func _start_desktop_preview() -> void:
 		_open_body()
 	if preview_deselect:
 		_deselect_all()
+	if preview_info:
+		_set_info_enabled(true)
 	if preview_drive:
 		_preview_start_drive(preview_drive_menu)
 	if shot_path != "":
@@ -643,7 +672,7 @@ func _update_hint() -> void:
 	if calibration_mode:
 		var cm := int(round(floor_y * 100.0))
 		var sign_text := "+" if cm > 0 else ""
-		hint_label.text = "Калибровка пола · смещение %s%d см\nСетка должна совпадать с реальным полом\nA/X справа — начать · A/X слева — выше · B/Y слева — ниже\nB/Y справа — сброс · триггер — кнопки на панели" % [sign_text, cm]
+		hint_label.text = "Калибровка пола · смещение %s%d см\n«Пол» и «Стол» помнят свои высоты\nA/X справа — начать · A/X слева — выше · B/Y слева — ниже\nB/Y справа — сброс текущей · триггер — кнопки" % [sign_text, cm]
 		return
 	if drive_mode and not menu_open:
 		var kmh := int(round(abs(drive_speed) * 3.6))
@@ -1141,13 +1170,13 @@ func _build_palette() -> void:
 	palette_root.position = menu_anchor
 	camera.add_child(palette_root)
 
-	_add_pegboard_panel(palette_root, Vector2(0.82, 0.40), -0.05, menu_buttons)
+	_add_pegboard_panel(palette_root, Vector2(1.0, 0.40), -0.05, menu_buttons)
 
 	# Active cars row: one button per car currently in the row, so the menu can
 	# switch the active car while the name plates hide behind the GUI.
-	var act_btn_w := 0.14
+	var act_btn_w := 0.15
 	var act_btn_h := 0.045
-	var act_gap := 0.012
+	var act_gap := 0.015
 	var act_total := float(MAX_CARS) * act_btn_w + float(MAX_CARS - 1) * act_gap
 	var act_x := -act_total * 0.5 + act_btn_w * 0.5
 	for i in range(MAX_CARS):
@@ -1162,7 +1191,7 @@ func _build_palette() -> void:
 	active_highlight = _make_highlight(Vector3(act_btn_w + 0.012, act_btn_h + 0.012, 0.002))
 
 	# Car selection row.
-	var car_btn_w := 0.14
+	var car_btn_w := 0.12
 	var car_btn_h := 0.05
 	var car_gap := 0.012
 	var car_total := float(cars.size()) * car_btn_w + float(cars.size() - 1) * car_gap
@@ -1171,15 +1200,15 @@ func _build_palette() -> void:
 	for i in range(cars.size()):
 		var button := _make_ui_button("Car_%d" % i, Vector2(car_btn_w, car_btn_h), Color(0.14, 0.16, 0.2, 1.0))
 		button.position = Vector3(car_x0 + float(i) * (car_btn_w + car_gap), car_y, 0.0)
-		_add_button_label(button, str(cars[i].get("short", "Car")))
+		_add_button_label(button, str(cars[i].get("short", "Car")), 24)
 		palette_root.add_child(button)
 		car_buttons.append(button)
 		menu_buttons.append(button)
 
 	# Scale presets. Swatches, saturation and finish live on the paint page now.
-	var scale_btn_w := 0.09
+	var scale_btn_w := 0.10
 	var scale_btn_h := 0.05
-	var scale_gap := 0.012
+	var scale_gap := 0.014
 	var scale_total := float(scale_labels.size()) * scale_btn_w + float(scale_labels.size() - 1) * scale_gap
 	var scale_x0 := -scale_total * 0.5 + scale_btn_w * 0.5
 	var scale_y := -0.01
@@ -1198,9 +1227,10 @@ func _build_palette() -> void:
 		{"name": "BodyOpen", "text": "Кузов"},
 		{"name": "TuneOpen", "text": "Тюнинг"},
 		{"name": "GarageOpen", "text": "Гараж"},
+		{"name": "DataOpen", "text": "Данные"},
 	]
-	var nav_w := 0.13
-	var nav_gap := 0.02
+	var nav_w := 0.14
+	var nav_gap := 0.012
 	var nav_x := -(nav_w * float(nav_defs.size()) + nav_gap * float(nav_defs.size() - 1)) * 0.5 + nav_w * 0.5
 	for nd in nav_defs:
 		var nav_button := _make_ui_button(str(nd["name"]), Vector2(nav_w, 0.045), Color(0.15, 0.22, 0.3, 1.0))
@@ -1234,14 +1264,14 @@ func _build_palette() -> void:
 
 	# Detach the menu from the view, or pin it back to the view.
 	menu_pin_button = _make_ui_button("MenuPin", Vector2(0.24, 0.04), Color(0.15, 0.27, 0.22, 1.0))
-	menu_pin_button.position = Vector3(-0.21, -0.195, 0.0)
+	menu_pin_button.position = Vector3(-0.26, -0.195, 0.0)
 	menu_pin_label = _add_button_label(menu_pin_button, "Открепить", 20)
 	palette_root.add_child(menu_pin_button)
 	menu_buttons.append(menu_pin_button)
 
 	# Developer credit / contact button (opens Telegram).
 	var dev_button := _make_ui_button("DeveloperTelegram", Vector2(0.40, 0.04), Color(0.10, 0.17, 0.26, 1.0))
-	dev_button.position = Vector3(0.13, -0.195, 0.0)
+	dev_button.position = Vector3(0.16, -0.195, 0.0)
 	_add_button_label(dev_button, "Разработчик: Телеграмм " + DEVELOPER_TELEGRAM, 20)
 	palette_root.add_child(dev_button)
 	menu_buttons.append(dev_button)
@@ -1259,11 +1289,11 @@ func _build_spawn_ui() -> void:
 	spawn_root.position = menu_anchor
 	camera.add_child(spawn_root)
 
-	_add_pegboard_panel(spawn_root, Vector2(0.82, 0.30), -0.045, spawn_buttons)
+	_add_pegboard_panel(spawn_root, Vector2(1.0, 0.30), -0.045, spawn_buttons)
 	_make_ui_label(spawn_root, "Гараж", 26, Vector3(0.0, 0.075, 0.006), 0.0007, Color(1, 1, 1, 0.95))
 
 	# One spawn button per model: tapping adds that car to the row.
-	var sp_w := 0.14
+	var sp_w := 0.12
 	var sp_h := 0.045
 	var sp_gap := 0.012
 	var sp_total := float(cars.size()) * sp_w + float(cars.size() - 1) * sp_gap
@@ -1271,18 +1301,18 @@ func _build_spawn_ui() -> void:
 	for i in range(cars.size()):
 		var button := _make_ui_button("SpawnCar_%d" % i, Vector2(sp_w, sp_h), Color(0.16, 0.2, 0.26, 1.0))
 		button.position = Vector3(sp_x, 0.02, 0.0)
-		_add_button_label(button, "+ " + str(cars[i].get("short", "Car")), 18)
+		_add_button_label(button, "+ " + str(cars[i].get("short", "Car")), 20)
 		spawn_root.add_child(button)
 		spawn_buttons.append(button)
 		sp_x += sp_w + sp_gap
 
 	var gar_defs: Array = [
-		{"name": "GarageRemove", "text": "Убрать", "w": 0.15},
-		{"name": "GarageRow", "text": "Ряд", "w": 0.15},
-		{"name": "GarageFloor", "text": "Пол: вкл", "w": 0.2},
-		{"name": "GarageBack", "text": "Назад", "w": 0.15},
+		{"name": "GarageRemove", "text": "Убрать", "w": 0.16},
+		{"name": "GarageRow", "text": "Ряд", "w": 0.16},
+		{"name": "GarageFloor", "text": "Пол: вкл", "w": 0.22},
+		{"name": "GarageBack", "text": "Назад", "w": 0.16},
 	]
-	var gar_gap := 0.012
+	var gar_gap := 0.014
 	var gar_total := gar_gap * float(gar_defs.size() - 1)
 	for gd in gar_defs:
 		gar_total += float(gd["w"])
@@ -1972,6 +2002,10 @@ func _click_ray(ray: RayCast3D) -> void:
 		_nudge_floor(0.05)
 	elif collider_name == "CalibDown":
 		_nudge_floor(-0.05)
+	elif collider_name == "CalibFloor":
+		_select_floor_mode("floor")
+	elif collider_name == "CalibTable":
+		_select_floor_mode("table")
 	elif collider_name == "CalibOpen":
 		_enter_calibration()
 	elif collider_name == "ResetCar":
@@ -1994,6 +2028,8 @@ func _click_ray(ray: RayCast3D) -> void:
 		_body_back()
 	elif collider_name == "PaintOpen":
 		_open_paint()
+	elif collider_name == "DataOpen":
+		_toggle_info()
 	elif collider_name == "PaintBack":
 		_paint_back()
 	elif collider_name == "FeatOpen":
@@ -3417,7 +3453,7 @@ func _build_calibration_ui() -> void:
 
 	var background := MeshInstance3D.new()
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.64, 0.10)
+	quad.size = Vector2(0.96, 0.10)
 	background.mesh = quad
 	background.material_override = _make_ui_material(Color(0.02, 0.025, 0.035, 0.72), true)
 	background.position = Vector3(0.0, 0.0, -0.02)
@@ -3425,6 +3461,8 @@ func _build_calibration_ui() -> void:
 
 	var defs: Array = [
 		{"name": "CalibConfirm", "text": "Начать", "w": 0.24},
+		{"name": "CalibFloor", "text": "Пол", "w": 0.14},
+		{"name": "CalibTable", "text": "Стол", "w": 0.14},
 		{"name": "CalibUp", "text": "Выше +5", "w": 0.17},
 		{"name": "CalibDown", "text": "Ниже −5", "w": 0.17},
 	]
@@ -3547,7 +3585,7 @@ func _enter_calibration() -> void:
 	menu_open = false
 	menu_forced = false
 	menu_mode = "main"
-	floor_y = 0.0
+	# Keep the chosen height: re-opening calibration on a table starts at the table.
 	place_pending = false
 	for slot in car_slots:
 		var slot_root: Node3D = slot.get("root")
@@ -3584,13 +3622,33 @@ func _confirm_floor() -> void:
 	_update_hint()
 
 
-func _nudge_floor(amount: float) -> void:
+func _set_floor_height(height: float, save_to_mode: bool = true) -> void:
 	if not calibration_mode:
 		return
-	floor_y = clampf(floor_y + amount, -0.5, 0.5)
+	floor_y = clampf(height, FLOOR_MIN_Y, FLOOR_MAX_Y)
+	if save_to_mode:
+		if floor_mode == "table":
+			table_saved_height = floor_y
+		else:
+			floor_saved_height = floor_y
 	if floor_grid != null:
 		floor_grid.position.y = floor_y + 0.003
 	_update_hint()
+
+
+func _select_floor_mode(mode: String) -> void:
+	if not calibration_mode:
+		return
+	floor_mode = "table" if mode == "table" else "floor"
+	_set_floor_height(table_saved_height if floor_mode == "table" else floor_saved_height, false)
+
+
+func _nudge_floor(amount: float) -> void:
+	_set_floor_height(floor_y + amount)
+
+
+func _reset_floor_mode() -> void:
+	_set_floor_height(TABLE_HEIGHT if floor_mode == "table" else 0.0)
 
 
 func _make_empty_slot() -> Dictionary:
@@ -3611,7 +3669,7 @@ func _make_empty_slot() -> Dictionary:
 		"tuning_base_parts": {}, "tuning_mod_parts": {}, "mods_root": null,
 		"panel": null, "panel_frame": null, "panel_local": Vector3.ZERO,
 		"panel_last_p0": Vector3.ZERO, "panel_last_p2": Vector3.ZERO,
-		"leader": null,
+		"leader": null, "shadow": null,
 	}
 
 
@@ -3682,6 +3740,7 @@ func _build_slot(index: int, state: Dictionary) -> Dictionary:
 	slot["base_offset"] = base_offset
 	fit.scale = Vector3.ONE * scale_factor
 	slot["roof_y"] = size.y * scale_factor
+	_build_slot_shadow(slot)
 
 	# Point the shared globals at this slot early so the tuning loader works
 	# against it; _select_slot re-binds everything afterwards.
@@ -3810,9 +3869,12 @@ func _free_slot_nodes(slot: Dictionary) -> void:
 		(slot["panel"] as Node3D).queue_free()
 	if slot.get("leader") != null:
 		(slot["leader"] as MeshInstance3D).queue_free()
+	if slot.get("shadow") != null:
+		(slot["shadow"] as MeshInstance3D).queue_free()
 	slot["root"] = null
 	slot["panel"] = null
 	slot["leader"] = null
+	slot["shadow"] = null
 
 
 # Every material of the instance gets a private duplicate, so tint/chrome/
@@ -3981,6 +4043,7 @@ func _deselect_all() -> void:
 	_update_panel_selection()
 	_update_body_availability()
 	_update_active_car_row()
+	_update_info_visibility()
 	_update_hint()
 
 
@@ -4361,6 +4424,7 @@ func _current_paint_color() -> Color:
 
 func _apply_color() -> void:
 	if not paint_surface_found or paint_shader_mat == null:
+		_refresh_info_ui()
 		return
 	var c := _current_paint_color()
 	var metal := float(finish_metalness[finish_index])
@@ -4409,12 +4473,14 @@ func _apply_color() -> void:
 	paint_shader_mat.set_shader_parameter("flop_power", flop_power)
 	paint_shader_mat.set_shader_parameter("flop_amount", flop_amount)
 	paint_shader_mat.set_shader_parameter("flake_strength", float(finish_flake[finish_index]) if use_flake_normal else 0.0)
+	_refresh_info_ui()
 
 
 func _apply_scale() -> void:
 	if car_root == null:
 		return
 	car_root.scale = Vector3.ONE * float(scale_factors[scale_index]) * hand_scale
+	_refresh_info_ui()
 
 
 func _place_car_in_front() -> void:
@@ -4455,6 +4521,8 @@ func _process(delta: float) -> void:
 	_update_menu_wrist_anchor()
 	_update_car_panels()
 	_update_car_panel_drag()
+	_update_car_shadows()
+	_update_info_visibility()
 	if not desktop_preview and recenter_countdown > 0:
 		recenter_countdown -= 1
 		if recenter_countdown == 0:
@@ -4521,7 +4589,7 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 			if side == "left":
 				_nudge_floor(-0.05)
 			else:
-				_nudge_floor(-floor_y)
+				_reset_floor_mode()
 		elif button_name == "trigger_click":
 			if side == "right":
 				_click_ray(right_ray)
@@ -4571,3 +4639,182 @@ func _next_car() -> void:
 			_select_slot(car_slots[0])
 		return
 	_set_car((car_index + 1) % cars.size())
+
+
+func _build_slot_shadow(slot: Dictionary) -> void:
+	var root: Node3D = slot.get("root")
+	if root == null or cars_container == null:
+		return
+	var mesh := MeshInstance3D.new()
+	mesh.name = "CarShadow"
+	var quad := QuadMesh.new()
+	var width := maxf(float(slot.get("model_width", 2.0)) * float(slot.get("fit_scale", 1.0)), 0.1)
+	var length := maxf(float(slot.get("length", 4.0)), 0.1)
+	quad.size = Vector2(width * 1.12, length * 1.12)
+	mesh.mesh = quad
+	mesh.rotation_degrees = Vector3(-90.0, 0.0, 0.0)
+	mesh.material_override = _ensure_shadow_material()
+	mesh.visible = false
+	cars_container.add_child(mesh)
+	slot["shadow"] = mesh
+
+
+func _ensure_shadow_material() -> StandardMaterial3D:
+	if shadow_material != null:
+		return shadow_material
+	shadow_texture = _make_shadow_texture()
+	shadow_material = StandardMaterial3D.new()
+	shadow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shadow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	shadow_material.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	shadow_material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shadow_material.albedo_texture = shadow_texture
+	shadow_material.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+	shadow_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	shadow_material.render_priority = -1
+	return shadow_material
+
+
+func _make_shadow_texture() -> Texture2D:
+	var size := 128
+	var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+	for y in range(size):
+		for x in range(size):
+			var u := (float(x) + 0.5) / float(size) * 2.0 - 1.0
+			var v := (float(y) + 0.5) / float(size) * 2.0 - 1.0
+			var r := pow(pow(absf(u), 4.0) + pow(absf(v), 4.0), 0.25)
+			var alpha := clampf((1.0 - smoothstep(0.50, 1.0, r)) * 0.52, 0.0, 1.0)
+			img.set_pixel(x, y, Color(0.0, 0.0, 0.0, alpha))
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+func _update_car_shadows() -> void:
+	for slot in car_slots:
+		var shadow = slot.get("shadow") as MeshInstance3D
+		var root: Node3D = slot.get("root")
+		if shadow == null or root == null:
+			continue
+		var up := root.global_transform.basis.y.normalized()
+		var show := root.visible and not calibration_mode and up.dot(Vector3.UP) > 0.35
+		shadow.visible = show
+		if not show:
+			continue
+		var car_basis := root.global_transform.basis
+		var x_axis := car_basis.x
+		x_axis.y = 0.0
+		var yaw := 0.0
+		if x_axis.length_squared() > 0.0001:
+			x_axis = x_axis.normalized()
+			yaw = atan2(-x_axis.z, x_axis.x)
+		var car_scale := car_basis.get_scale().x
+		shadow.global_transform = Transform3D(
+			Basis(Vector3.UP, yaw).scaled(Vector3.ONE * car_scale),
+			Vector3(root.global_position.x, floor_y + 0.002, root.global_position.z)
+		)
+
+
+func _build_info_ui() -> void:
+	info_root = Node3D.new()
+	info_root.name = "CarInfo"
+	info_root.visible = false
+	info_root.position = Vector3(-0.95, 0.08, -1.35)
+	camera.add_child(info_root)
+
+	var border := MeshInstance3D.new()
+	var border_mesh := QuadMesh.new()
+	border_mesh.size = Vector2(0.70, 0.46)
+	border.mesh = border_mesh
+	var border_mat := _make_ui_material(Color(0.55, 0.60, 0.68, 0.92), true)
+	border_mat.render_priority = -1
+	border.material_override = border_mat
+	border.position = Vector3(0.0, 0.0, -0.002)
+	info_root.add_child(border)
+
+	var panel := MeshInstance3D.new()
+	var panel_mesh := QuadMesh.new()
+	panel_mesh.size = Vector2(0.68, 0.44)
+	panel.mesh = panel_mesh
+	var panel_mat := _make_ui_material(Color(0.03, 0.04, 0.06, 0.90), true)
+	panel_mat.render_priority = -1
+	panel.material_override = panel_mat
+	info_root.add_child(panel)
+
+	var accent := MeshInstance3D.new()
+	var accent_mesh := QuadMesh.new()
+	accent_mesh.size = Vector2(0.60, 0.012)
+	accent.mesh = accent_mesh
+	info_swatch_mat = _make_ui_material(Color.WHITE, false)
+	info_swatch_mat.render_priority = -1
+	accent.material_override = info_swatch_mat
+	accent.position = Vector3(0.0, 0.193, 0.006)
+	info_root.add_child(accent)
+
+	info_title_label = _make_ui_label(info_root, "", 30, Vector3(0.0, 0.140, 0.007), 0.0010, Color(1.0, 1.0, 1.0, 0.98))
+	info_body_label = _make_ui_label(info_root, "", 25, Vector3(0.0, -0.045, 0.007), 0.00105, Color(0.92, 0.95, 1.0, 0.95))
+	info_title_label.render_priority = 1
+	info_body_label.render_priority = 1
+	_set_info_enabled(false)
+
+
+func _toggle_info() -> void:
+	_set_info_enabled(not info_enabled)
+
+
+func _set_info_enabled(enabled: bool) -> void:
+	info_enabled = enabled
+	_refresh_info_ui()
+	_update_info_visibility()
+
+
+func _update_info_visibility() -> void:
+	if info_root == null:
+		return
+	info_root.visible = info_enabled and not selected_slot.is_empty() \
+		and car_root != null and car_root.visible and not calibration_mode
+
+
+func _refresh_info_ui() -> void:
+	if info_title_label == null or info_body_label == null:
+		return
+	if selected_slot.is_empty():
+		return
+	var idx := int(car_index)
+	if idx < 0 or idx >= cars.size():
+		return
+	var entry: Dictionary = cars[idx]
+	info_title_label.text = str(entry.get("name", ""))
+	var c := _current_paint_color()
+	if info_swatch_mat != null:
+		info_swatch_mat.albedo_color = c if paint_surface_found else Color(0.72, 0.04, 0.04)
+	var lines := PackedStringArray()
+	lines.append("Длина: %s м" % _ru_num(float(entry.get("length", car_length))))
+	var width_fallback := float(selected_slot.get("model_width", 2.0)) * float(selected_slot.get("fit_scale", 1.0))
+	var height_fallback := float(selected_slot.get("roof_y", 0.0))
+	lines.append("Ширина: %s м · Высота: %s м" % [
+		_ru_num(float(entry.get("width", width_fallback))),
+		_ru_num(float(entry.get("height", height_fallback)))
+	])
+	var wheelbase := float(entry.get("wheelbase", 0.0))
+	if wheelbase > 0.0:
+		lines.append("Колёсная база: %s м" % _ru_num(wheelbase))
+	lines.append("Масштаб: %s" % str(scale_labels[scale_index]))
+	if paint_surface_found:
+		lines.append("Цвет: %s · #%s" % [_color_display_name(), c.to_html(false).to_upper()])
+		lines.append("Покрытие: %s" % str(finish_labels[finish_index]))
+	else:
+		lines.append("Цвет: ливрея (фиксированная)")
+		lines.append("Покрытие: ливрея")
+	info_body_label.text = "\n".join(lines)
+
+
+func _color_display_name() -> String:
+	if custom_color_enabled:
+		return paint_color_name
+	if color_index >= 0 and color_index < color_labels.size():
+		return str(color_labels[color_index])
+	return "Пресет"
+
+
+func _ru_num(value: float, decimals: int = 2) -> String:
+	return String.num(value, decimals).replace(".", ",")

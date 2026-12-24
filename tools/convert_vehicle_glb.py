@@ -26,6 +26,29 @@ PREVIEW_LIGHT_MULT = float(os.environ.get('CONVERT_PREVIEW_LIGHT', '1'))
 EXTRA_KEEP_PARTS = {n.strip() for n in os.environ.get('CONVERT_KEEP_PARTS', '').split(',') if n.strip()}
 CONVERT_KEEP_DOORS = os.environ.get('CONVERT_KEEP_DOORS', '') == '1'
 CONVERT_SEPARATE_WHEELS = os.environ.get('CONVERT_SEPARATE_WHEELS', '') == '1'
+WHEEL_TAGS = ('lf', 'rf', 'lr', 'rr')
+# Extra model-specific wheel parts, e.g. "cerchio_ant:lf,bikedisc_f:lf".
+CONVERT_WHEEL_PARTS = {}
+for _item in os.environ.get('CONVERT_WHEEL_PARTS', '').split(','):
+    if ':' in _item:
+        _name, _tag = _item.split(':', 1)
+        CONVERT_WHEEL_PARTS[_name.strip().lower()] = _tag.strip().lower()
+
+
+def wheel_tag_for_name(name):
+    """Map GTA wheel mesh names (wheel_lf.child, FLwheel_RAGGI, ...) to lf/rf/lr/rr."""
+    low = (name or '').lower()
+    if low in CONVERT_WHEEL_PARTS:
+        return CONVERT_WHEEL_PARTS[low]
+    for prefix, tag in (('flwheel_', 'lf'), ('frwheel_', 'rf'), ('rlwheel_', 'lr'), ('rrwheel_', 'rr')):
+        if low.startswith(prefix):
+            return tag
+    if low.startswith('wheel_'):
+        rest = low[len('wheel_'):]
+        for tag in sorted(WHEEL_TAGS, key=len, reverse=True):
+            if rest == tag or rest.startswith(tag + '.') or rest.startswith(tag + '_'):
+                return tag
+    return None
 
 # Side glass that belongs to a door and must rotate with it.  Rear quarter glass
 # (window_lr/rr on the 2-door CLK63, window_lm/rm on Granta) is intentionally not
@@ -140,7 +163,7 @@ if CONVERT_KEEP_DOORS and arm is not None:
 
 wheel_centers = {}
 if CONVERT_SEPARATE_WHEELS and arm is not None:
-    for tag in ('lf', 'rf', 'lr', 'rr'):
+    for tag in WHEEL_TAGS:
         bone = arm.data.bones.get('wheel_' + tag)
         if bone is not None:
             wheel_centers[tag] = (arm.matrix_world @ bone.head_local).copy()
@@ -469,7 +492,7 @@ mesh_objs = [o for o in bpy.context.scene.objects if o.type == 'MESH']
 dg = bpy.context.evaluated_depsgraph_get()
 baked = []
 for o in mesh_objs:
-    if o.name.lower().startswith('wheel_') and not SINGLE_BODY and not CONVERT_SEPARATE_WHEELS:
+    if wheel_tag_for_name(o.name) is not None and not SINGLE_BODY and not CONVERT_SEPARATE_WHEELS:
         continue  # simple static wheel meshes, no armature modifier
     eo = o.evaluated_get(dg)
     try:
@@ -609,9 +632,12 @@ if CONVERT_SEPARATE_WHEELS:
     # Only the tyre/rim assemblies spin.  The hub objects are brake calipers and
     # similar off-centre hardware: they stay in Body so they never rotate with the
     # wheel (which previously made the wheel appear to wobble).
-    wheel_objs = [o for o in mesh_objs if o.name.lower().startswith('wheel_')]
+    wheel_objs = [o for o in mesh_objs if wheel_tag_for_name(o.name) is not None]
 elif not SINGLE_BODY:
-    wheel_objs = [o for o in mesh_objs if o.name.lower().startswith(('wheel_', 'hub_'))]
+    wheel_objs = [
+        o for o in mesh_objs
+        if wheel_tag_for_name(o.name) is not None or o.name.lower().startswith('hub_')
+    ]
 keep_names.update(EXTRA_KEEP_PARTS)
 keep_names.update(door_hinges.keys())
 kept_parts = {o.name: o for o in mesh_objs if o.name in keep_names}
@@ -734,10 +760,10 @@ wheel_pivots = {}
 if CONVERT_SEPARATE_WHEELS:
     # Joining objects can invalidate cached Blender references; re-read the
     # remaining wheel/hub objects from the scene for each corner.
-    for tag in ('lf', 'rf', 'lr', 'rr'):
+    for tag in WHEEL_TAGS:
         parts = [
             o for o in bpy.context.scene.objects
-            if o.type == 'MESH' and o.name.lower().startswith('wheel_' + tag)
+            if o.type == 'MESH' and wheel_tag_for_name(o.name) == tag
         ]
         if not parts:
             continue

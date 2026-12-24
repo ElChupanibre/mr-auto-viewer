@@ -19,6 +19,7 @@ tools/removed-vehicles/
 tools/tuning-archive/
 tools/*.blend
 tools/*.blend1
+tools/*.glb
 tools/quest-test.*
 tools/*.txt
 tools/*/
