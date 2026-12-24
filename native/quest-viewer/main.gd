@@ -442,6 +442,7 @@ func _start_desktop_preview() -> void:
 	var preview_hood := false
 	var preview_trunk := false
 	var preview_body := false
+	var preview_deselect := false
 	var preview_spawn := 1
 	var shot_path := ""
 	for arg in OS.get_cmdline_user_args():
@@ -489,6 +490,8 @@ func _start_desktop_preview() -> void:
 			preview_trunk = true
 		elif arg == "--preview-body":
 			preview_body = true
+		elif arg == "--preview-deselect":
+			preview_deselect = true
 		elif arg.begins_with("--preview-spawn="):
 			preview_spawn = int(arg.trim_prefix("--preview-spawn="))
 		elif arg == "--preview-nosnap":
@@ -576,6 +579,8 @@ func _start_desktop_preview() -> void:
 		_toggle_trunk()
 	if preview_body and not preview_hide_menu:
 		_open_body()
+	if preview_deselect:
+		_deselect_all()
 	if preview_drive:
 		_preview_start_drive(preview_drive_menu)
 	if shot_path != "":
@@ -637,6 +642,8 @@ func _update_hint() -> void:
 	var car_name := ""
 	if car_index >= 0 and car_index < cars.size():
 		car_name = str(cars[car_index].get("name", ""))
+	if car_name.is_empty():
+		car_name = "нет машины"
 	if menu_open and menu_mode == "paint":
 		hint_label.text = "Цвет и покрытие\nКруг — тон и насыщенность · полоса — темнее/ярче\nПресеты и Комплекты — готовые варианты · Назад — в меню\nКлик левого стика — закрыть"
 	elif menu_open and menu_mode == "body":
@@ -676,7 +683,7 @@ func _update_hint() -> void:
 
 
 func _update_grab() -> void:
-	if desktop_preview or drive_mode or menu_open or calibration_mode or car_root == null:
+	if desktop_preview or drive_mode or menu_open or calibration_mode:
 		grab_offsets.clear()
 		two_hand_grab.clear()
 		return
@@ -684,11 +691,13 @@ func _update_grab() -> void:
 	var r_down := right_controller.get_float("grip") > 0.5
 
 	# A grip press selects the car the pointer rests on, unless the pointer is
-	# on a quick panel (that grip drags the panel instead of the car).
+	# on a quick panel (that grip drags the panel instead of the car). With no
+	# car bound the press only picks one up; nothing moves until it is bound.
 	if l_down and not grab_offsets.has("left"):
 		if not _ray_points_at_panel(left_ray):
 			_select_slot_under_ray(left_ray)
-			grab_offsets["left"] = left_controller.global_position - car_root.global_position
+			if car_root != null:
+				grab_offsets["left"] = left_controller.global_position - car_root.global_position
 		two_hand_grab.clear()
 	elif not l_down and grab_offsets.has("left"):
 		grab_offsets.erase("left")
@@ -699,7 +708,8 @@ func _update_grab() -> void:
 	if r_down and not grab_offsets.has("right"):
 		if not _ray_points_at_panel(right_ray):
 			_select_slot_under_ray(right_ray)
-			grab_offsets["right"] = right_controller.global_position - car_root.global_position
+			if car_root != null:
+				grab_offsets["right"] = right_controller.global_position - car_root.global_position
 		two_hand_grab.clear()
 	elif not r_down and grab_offsets.has("right"):
 		grab_offsets.erase("right")
@@ -707,7 +717,7 @@ func _update_grab() -> void:
 		if l_down and grab_offsets.has("left"):
 			grab_offsets["left"] = left_controller.global_position - car_root.global_position
 
-	if l_down and r_down:
+	if l_down and r_down and car_root != null:
 		var p0 := left_controller.global_position
 		var p1 := right_controller.global_position
 		var frame_now := _make_two_hand_frame(p0, p1)
@@ -724,9 +734,9 @@ func _update_grab() -> void:
 			var base_car: Transform3D = two_hand_grab["car"]
 			var delta := frame_now * base_frame.affine_inverse()
 			car_root.global_transform = delta * base_car
-	elif l_down and grab_offsets.has("left"):
+	elif car_root != null and l_down and grab_offsets.has("left"):
 		car_root.global_position = left_controller.global_position - Vector3(grab_offsets["left"])
-	elif r_down and grab_offsets.has("right"):
+	elif car_root != null and r_down and grab_offsets.has("right"):
 		car_root.global_position = right_controller.global_position - Vector3(grab_offsets["right"])
 
 
@@ -1749,20 +1759,31 @@ func _click_ray(ray: RayCast3D) -> void:
 	if collider == null:
 		return
 	if collider.has_meta("openable_kind"):
-		if not menu_open and not calibration_mode and not drive_mode and car_root.visible:
-			# Tapping a part of another car selects it first, then toggles the part.
+		if not menu_open and not calibration_mode and not drive_mode:
+			# Tapping a part of another car selects it first, then toggles the
+			# part. With nothing bound a tap simply picks the tapped car up.
 			var owner_slot := _find_slot_for_collider(collider)
-			if not owner_slot.is_empty() and owner_slot != selected_slot:
-				_select_slot(owner_slot)
-			_toggle_car_part(
-				str(collider.get_meta("openable_kind")),
-				int(collider.get_meta("openable_index"))
-			)
+			if not owner_slot.is_empty():
+				var owner_root: Node3D = owner_slot.get("root")
+				var can_work: bool = (
+					owner_root != null and owner_root.visible
+					and (selected_slot.is_empty() or (car_root != null and car_root.visible))
+				)
+				if can_work:
+					if owner_slot != selected_slot:
+						_select_slot(owner_slot)
+					_toggle_car_part(
+						str(collider.get_meta("openable_kind")),
+						int(collider.get_meta("openable_index"))
+					)
 		return
-	# Name plates floating over the cars: tapping one selects that car.
+	# Name plates floating over the cars: tapping one selects that car; a
+	# second tap on the already selected one lets go of every car.
 	var panel_slot := _panel_slot_for_collider(collider)
 	if not panel_slot.is_empty():
-		if panel_slot != selected_slot:
+		if panel_slot == selected_slot:
+			_deselect_all()
+		else:
 			_select_slot(panel_slot)
 		return
 	var collider_name := str(collider.name)
@@ -1906,6 +1927,18 @@ func _set_car(index: int) -> void:
 		return
 	if drive_mode:
 		_stop_drive()
+	if selected_slot.is_empty():
+		# Nothing bound: pick an existing car of that model if the row has one,
+		# otherwise spawn a new one within the row limit.
+		for slot in car_slots:
+			if int(slot["index"]) == index:
+				_select_slot(slot)
+				_update_palette_highlight()
+				_update_hint()
+				return
+		if car_slots.size() >= MAX_CARS:
+			_update_hint()
+			return
 	_load_car(clampi(index, 0, cars.size() - 1), true)
 	_update_palette_highlight()
 	_update_hint()
@@ -2549,10 +2582,10 @@ func _update_car_panel_drag() -> void:
 		panel_drag_slot["panel_local"] = drag_root.global_transform.affine_inverse() * panel2.global_position
 
 
-# With several cars the whole row is rebuilt in front of the viewer; a lone
-# car simply steps back in front again.
+# With several cars — or nothing bound — the whole row is rebuilt in front of
+# the viewer; a lone bound car simply steps back in front again.
 func _place_pending_cars() -> void:
-	if car_slots.size() > 1:
+	if car_slots.size() > 1 or selected_slot.is_empty():
 		_reset_all_cars()
 	else:
 		_place_car_in_front()
@@ -2877,7 +2910,7 @@ func _toggle_drive() -> void:
 
 
 func _start_drive() -> void:
-	if calibration_mode:
+	if calibration_mode or car_root == null:
 		return
 	drive_mode = true
 	engine_running = true
@@ -3717,6 +3750,46 @@ func _select_slot(slot: Dictionary) -> void:
 	_update_hint()
 
 
+# A second tap on the selected car's plate lets go of every car: the shared
+# globals point at nothing until another car is picked up again.
+func _deselect_all() -> void:
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
+	selected_slot = {}
+	car_root = null
+	car_fit = null
+	car_model = null
+	paint_shader_mat = null
+	paint_surface_found = false
+	headlight_materials.clear()
+	glass_materials.clear()
+	glass_base.clear()
+	chrome_materials.clear()
+	chrome_base.clear()
+	interior_materials = []
+	interior_originals = {}
+	door_nodes = []
+	hood_nodes = []
+	trunk_nodes = []
+	wheel_nodes = []
+	tuning_groups = []
+	tuning_selection = []
+	tuning_group_index = 0
+	tuning_base_parts = {}
+	tuning_mod_parts = {}
+	mods_root = null
+	car_index = -1
+	car_length = 0.0
+	car_base_offset = Vector3.ZERO
+	panel_drag_side = ""
+	panel_drag_slot = {}
+	grab_offsets.clear()
+	two_hand_grab.clear()
+	_update_panel_selection()
+	_update_body_availability()
+	_update_hint()
+
+
 func _ensure_row_basis() -> void:
 	if spawn_row_ready:
 		return
@@ -4179,8 +4252,6 @@ func _place_car_in_front() -> void:
 
 
 func _process(delta: float) -> void:
-	if car_root == null:
-		return
 	_update_doors(delta)
 	_update_ray_masks()
 	_update_pointer(left_ray, left_beam)
@@ -4194,9 +4265,16 @@ func _process(delta: float) -> void:
 			XRServer.center_on_hmd(XRServer.RESET_BUT_KEEP_TILT, true)
 	if not desktop_preview and left_beam != null:
 		var show_pointers := menu_open or calibration_mode
+		# The pointer shows while a bound car is pickable, and also when
+		# nothing is bound but the ray rests on a car part or a name plate, so
+		# the viewer can aim at a re-selection target.
 		var can_pick := (
 			not drive_mode and not menu_open and not calibration_mode
-			and car_root != null and car_root.visible
+			and (
+				(car_root != null and car_root.visible)
+				or _pointer_on_openable(left_ray) or _pointer_on_openable(right_ray)
+				or _ray_points_at_panel(left_ray) or _ray_points_at_panel(right_ray)
+			)
 		)
 		left_beam.visible = show_pointers or (can_pick and (_pointer_on_openable(left_ray) or _ray_points_at_panel(left_ray)))
 		right_beam.visible = show_pointers or (can_pick and (_pointer_on_openable(right_ray) or _ray_points_at_panel(right_ray)))
@@ -4204,6 +4282,11 @@ func _process(delta: float) -> void:
 		frames_since_load += 1
 		if camera.global_position.y > 0.3 or frames_since_load > 120:
 			_place_pending_cars()
+	if car_root == null:
+		# Nothing bound: only grip-press selection runs, so a car can be
+		# picked up again without aiming at a plate or body part first.
+		_update_grab()
+		return
 	if not car_root.visible:
 		return
 
@@ -4293,5 +4376,10 @@ func _next_scale() -> void:
 
 func _next_car() -> void:
 	if cars.is_empty():
+		return
+	if selected_slot.is_empty():
+		# Nothing bound: the next-car button picks the first car of the row.
+		if not car_slots.is_empty():
+			_select_slot(car_slots[0])
 		return
 	_set_car((car_index + 1) % cars.size())
