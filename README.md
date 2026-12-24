@@ -6,7 +6,7 @@ MR Auto Viewer — просмотрщик автомобилей в AR для **
 **WebXR AR** в Quest Browser и автономное **нативное приложение** на Godot/OpenXR.
 Three.js, модели и текстуры лежат локально; интернет для работы не нужен.
 
-Версия: **0.1.1**.
+Версия: **0.1.2**. Полный список изменений — в [CHANGELOG.md](CHANGELOG.md).
 
 Новый интерфейс: меню в мировом пространстве, подстраницы, мультикар-гараж до 5 машин
 и переработанный захват. Подробности — в [FEATURES.md](FEATURES.md).
@@ -98,7 +98,7 @@ start-server.cmd
 
 Проект `native/quest-viewer` (Godot 4.7.2 + OpenXR Vendors 5.2.1). Готовые Quest- и
 Pico-APK лежат в [GitHub Releases](https://github.com/ElChupanibre/mr-auto-viewer/releases)
-(`build/*.apk` в git не входят; ~180 МБ, пакет `com.mrviewer.auto`, приложение
+(`build/*.apk` в git не входят; ~210 МБ, пакет `com.mrviewer.auto`, приложение
 **MR Auto Viewer**). Quest-сборка собирается командой
 `--export-debug "Meta Quest" build/MRAutoViewer.apk`.
 
