@@ -187,6 +187,11 @@ var floor_mode := "floor"
 var floor_saved_height := 0.0
 var table_saved_height := TABLE_HEIGHT
 var room_scan_status := ""
+var physics_mode := false
+var physics_toggle_label: Label3D
+var physics_holds: Dictionary = {}
+var car_plate_mode := 0
+var data_button_label: Label3D
 var calibration_root: Node3D
 var calibration_buttons: Array[StaticBody3D] = []
 var floor_grid: MeshInstance3D
@@ -546,6 +551,8 @@ func _start_desktop_preview() -> void:
 	var preview_deselect := false
 	var preview_spawn := 1
 	var preview_info := false
+	var preview_physics := false
+	var preview_fall := false
 	var shot_path := ""
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--preview-car="):
@@ -600,6 +607,12 @@ func _start_desktop_preview() -> void:
 			floor_snap_on = false
 		elif arg == "--preview-info":
 			preview_info = true
+		elif arg == "--preview-physics":
+			preview_physics = true
+		elif arg == "--preview-fall":
+			preview_fall = true
+		elif arg.begins_with("--preview-plate-mode="):
+			car_plate_mode = clampi(int(arg.trim_prefix("--preview-plate-mode=")), 0, 2)
 		elif arg.begins_with("--preview-drive-throttle="):
 			preview_drive_throttle = float(arg.trim_prefix("--preview-drive-throttle="))
 		elif arg.begins_with("--preview-tuning-group="):
@@ -688,6 +701,15 @@ func _start_desktop_preview() -> void:
 		_deselect_all()
 	if preview_info:
 		_set_info_enabled(true)
+	if preview_physics:
+		_set_physics_mode(true)
+	if preview_fall and not selected_slot.is_empty():
+		var fall_root: Node3D = selected_slot.get("root")
+		if fall_root != null:
+			fall_root.global_position.y += 1.0
+			selected_slot["falling"] = true
+			selected_slot["fall_vel_y"] = 0.0
+			selected_slot["upright_basis"] = Basis(Vector3.UP, _yaw_from_basis(fall_root.global_transform.basis))
 	if preview_drive:
 		_preview_start_drive(preview_drive_menu)
 	if shot_path != "":
@@ -777,6 +799,8 @@ func _update_hint() -> void:
 			feats.append("салон %s" % str(interior_presets[interior_index]["name"]))
 		if turntable_on:
 			feats.append("поворотный стол")
+		if physics_mode:
+			feats.append("физика")
 		var feat_line := ("\nАктивно: " + ", ".join(feats)) if not feats.is_empty() else ""
 		var ab_line := ""
 		if not ab_a.is_empty() and ab_b.is_empty():
@@ -787,7 +811,8 @@ func _update_hint() -> void:
 		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line, room_line]
 	else:
 		var multi_line := "\nНад каждой машиной — панель: граб за фон — двигать, клик триггером — выбрать" if car_slots.size() > 1 else ""
-		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину рукой · одна рука — крутить · два хвата на машине — размер%s" % [car_name, scale_labels[scale_index], multi_line]
+		var physics_line := "\nФизика: триггер — взять машину, отпусти — упадёт" if physics_mode else ""
+		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину рукой · одна рука — крутить · два хвата на машине — размер%s%s" % [car_name, scale_labels[scale_index], multi_line, physics_line]
 
 
 func _update_grab() -> void:
@@ -869,9 +894,178 @@ func _update_grab() -> void:
 
 
 func _clear_grabs() -> void:
+	_release_all_physics_holds()
 	grab_offsets.clear()
 	two_hand_grab.clear()
 	grip_press_pos.clear()
+
+
+func _set_physics_mode(enabled: bool) -> void:
+	if physics_mode == enabled:
+		return
+	if enabled:
+		if drive_mode:
+			_stop_drive()
+		turntable_on = false
+		_update_feature_labels()
+		physics_mode = true
+		_clear_grabs()
+	else:
+		_release_all_physics_holds()
+		physics_mode = false
+		for slot in car_slots:
+			slot["falling"] = false
+			slot["fall_vel_y"] = 0.0
+			var slot_root: Node3D = slot.get("root")
+			if slot_root != null:
+				var surface_y := _surface_height_at(slot_root.global_position.x, slot_root.global_position.z, floor_y)
+				var yaw := _yaw_from_basis(slot_root.global_transform.basis)
+				var sc := slot_root.scale
+				slot_root.global_transform = Transform3D(
+					Basis(Vector3.UP, yaw).scaled(sc),
+					Vector3(slot_root.global_position.x, surface_y, slot_root.global_position.z)
+				)
+		_apply_floor_snap_clamp()
+	_update_physics_label()
+	_update_hint()
+
+
+func _update_physics_label() -> void:
+	if physics_toggle_label != null:
+		physics_toggle_label.text = "Физика: вкл" if physics_mode else "Физика: выкл"
+
+
+func _cycle_car_plates() -> void:
+	car_plate_mode = (car_plate_mode + 1) % 3
+	for slot in car_slots:
+		_apply_car_plate_style(slot)
+	_update_data_button_label()
+	_update_hint()
+
+
+func _update_data_button_label() -> void:
+	if data_button_label == null:
+		return
+	match car_plate_mode:
+		0:
+			data_button_label.text = "Данные"
+		1:
+			data_button_label.text = "Скрыть"
+		_:
+			data_button_label.text = "Показать"
+
+
+func _yaw_from_basis(basis: Basis) -> float:
+	var x_axis := basis.x
+	x_axis.y = 0.0
+	if x_axis.length_squared() < 0.0001:
+		return 0.0
+	x_axis = x_axis.normalized()
+	return atan2(-x_axis.z, x_axis.x)
+
+
+func _update_physics_grab() -> void:
+	if desktop_preview or drive_mode or menu_open or calibration_mode:
+		_release_all_physics_holds()
+		return
+	for side in ["left", "right"]:
+		var controller: XRController3D = left_controller if side == "left" else right_controller
+		var ray: RayCast3D = left_ray if side == "left" else right_ray
+		if controller == null:
+			continue
+		var trigger_down := controller.get_float("trigger") > 0.5
+		if trigger_down and not physics_holds.has(side):
+			var slot := _nearest_slot_to_hand(controller.global_position)
+			if slot.is_empty() and ray != null and ray.is_colliding():
+				var col: Object = ray.get_collider()
+				if _panel_slot_for_collider(col).is_empty():
+					slot = _find_slot_for_collider(col)
+			if slot.is_empty():
+				continue
+			var already_held := false
+			for other in physics_holds.values():
+				if (other as Dictionary).get("slot") == slot:
+					already_held = true
+					break
+			if already_held:
+				continue
+			if slot != selected_slot:
+				_select_slot(slot)
+			var hold_root: Node3D = slot.get("root")
+			if hold_root == null:
+				continue
+			slot["falling"] = false
+			slot["fall_vel_y"] = 0.0
+			physics_holds[side] = {
+				"slot": slot,
+				"ctrl_tf": controller.global_transform,
+				"car_tf": hold_root.global_transform,
+			}
+		elif not trigger_down and physics_holds.has(side):
+			_release_physics_hold(side)
+	for side in ["left", "right"]:
+		if not physics_holds.has(side):
+			continue
+		var ctrl: XRController3D = left_controller if side == "left" else right_controller
+		var hold: Dictionary = physics_holds[side]
+		var root: Node3D = hold["slot"].get("root")
+		if ctrl == null or root == null or ctrl.get_float("trigger") <= 0.5:
+			continue
+		var delta := ctrl.global_transform * (hold["ctrl_tf"] as Transform3D).inverse()
+		root.global_transform = delta * (hold["car_tf"] as Transform3D)
+
+
+func _release_physics_hold(side: String) -> void:
+	if not physics_holds.has(side):
+		return
+	var hold: Dictionary = physics_holds[side]
+	physics_holds.erase(side)
+	var slot: Dictionary = hold["slot"]
+	for other in physics_holds.values():
+		if (other as Dictionary).get("slot") == slot:
+			return
+	var root: Node3D = slot.get("root")
+	if root == null:
+		return
+	slot["falling"] = true
+	slot["fall_vel_y"] = 0.0
+	slot["upright_basis"] = Basis(Vector3.UP, _yaw_from_basis(root.global_transform.basis))
+
+
+func _release_all_physics_holds() -> void:
+	for side in physics_holds.keys():
+		_release_physics_hold(str(side))
+
+
+func _update_falling(delta: float) -> void:
+	for slot in car_slots:
+		if not bool(slot.get("falling", false)):
+			continue
+		var root: Node3D = slot.get("root")
+		if root == null:
+			slot["falling"] = false
+			continue
+		var vy := float(slot.get("fall_vel_y", 0.0)) - 9.8 * delta
+		var pos := root.global_position
+		pos.y += vy * delta
+		var surface_y := _surface_height_at(pos.x, pos.z, floor_y)
+		var target_basis: Basis = slot.get("upright_basis", Basis.IDENTITY)
+		var current_rot := root.global_transform.basis.orthonormalized()
+		var new_rot := current_rot.slerp(target_basis, clampf(delta * 6.0, 0.0, 1.0))
+		var sc := root.scale
+		if pos.y <= surface_y:
+			pos.y = surface_y
+			if absf(vy) > 1.0:
+				vy = -vy * 0.16
+				slot["fall_vel_y"] = vy
+			else:
+				vy = 0.0
+				slot["fall_vel_y"] = 0.0
+				slot["falling"] = false
+				new_rot = target_basis
+		else:
+			slot["fall_vel_y"] = vy
+		root.global_transform = Transform3D(new_rot.scaled(sc), Vector3(pos.x, pos.y, pos.z))
 
 
 # The car whose body the hand touches, measured in car-local space: a hand at
@@ -1304,7 +1498,9 @@ func _build_palette() -> void:
 	for nd in nav_defs:
 		var nav_button := _make_ui_button(str(nd["name"]), Vector2(nav_w, 0.045), Color(0.15, 0.22, 0.3, 1.0))
 		nav_button.position = Vector3(nav_x, -0.07, 0.0)
-		_add_button_label(nav_button, str(nd["text"]), 20)
+		var nav_label := _add_button_label(nav_button, str(nd["text"]), 20)
+		if str(nd["name"]) == "DataOpen":
+			data_button_label = nav_label
 		palette_root.add_child(nav_button)
 		menu_buttons.append(nav_button)
 		nav_x += nav_w + nav_gap
@@ -1312,6 +1508,7 @@ func _build_palette() -> void:
 	# Action buttons: floor calibration, start, reset, close.
 	var actions: Array = [
 		{"name": "ScanRoom", "text": "Сканировать", "w": 0.16},
+		{"name": "PhysicsToggle", "text": "Физика: выкл", "w": 0.17},
 		{"name": "CalibOpen", "text": "Калибровка", "w": 0.15},
 		{"name": "StartStop", "text": "Старт", "w": 0.085},
 		{"name": "ResetCar", "text": "Сброс", "w": 0.085},
@@ -1325,6 +1522,8 @@ func _build_palette() -> void:
 		var action_label := _add_button_label(button, str(a["text"]), 22)
 		if str(a["name"]) == "StartStop":
 			start_stop_label = action_label
+		if str(a["name"]) == "PhysicsToggle":
+			physics_toggle_label = action_label
 		if str(a["name"]) == "BodyOpen":
 			body_action_button = button
 		palette_root.add_child(button)
@@ -1349,6 +1548,8 @@ func _build_palette() -> void:
 	scale_highlight = _make_highlight(Vector3(scale_btn_w + 0.012, scale_btn_h + 0.012, 0.002))
 	car_highlight = _make_highlight(Vector3(car_btn_w + 0.012, car_btn_h + 0.012, 0.002))
 	_update_palette_highlight()
+	_update_physics_label()
+	_update_data_button_label()
 
 
 # Garage sub-page: spawn extra cars of a chosen model into the row beside the
@@ -2068,6 +2269,8 @@ func _click_ray(ray: RayCast3D) -> void:
 	var collider_name := str(collider.name)
 	if collider_name == "ScanRoom":
 		_request_room_scan()
+	elif collider_name == "PhysicsToggle":
+		_set_physics_mode(not physics_mode)
 	elif collider_name == "CalibConfirm":
 		_confirm_floor()
 	elif collider_name == "CalibUp":
@@ -2101,7 +2304,7 @@ func _click_ray(ray: RayCast3D) -> void:
 	elif collider_name == "PaintOpen":
 		_open_paint()
 	elif collider_name == "DataOpen":
-		_toggle_info()
+		_cycle_car_plates()
 	elif collider_name == "PaintBack":
 		_paint_back()
 	elif collider_name == "FeatOpen":
@@ -2199,6 +2402,8 @@ func _set_color(index: int) -> void:
 	custom_color_enabled = false
 	paint_color_name = "Пресет"
 	_apply_color()
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
 	_update_palette_highlight()
 	_refresh_paint_ui()
 	_update_hint()
@@ -2240,6 +2445,8 @@ func _set_car(index: int) -> void:
 func _set_saturation(index: int) -> void:
 	saturation_index = clampi(index, 0, saturation_levels.size() - 1)
 	_apply_color()
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
 	_update_palette_highlight()
 	_refresh_paint_ui()
 	_update_hint()
@@ -2248,6 +2455,8 @@ func _set_saturation(index: int) -> void:
 func _set_finish(index: int) -> void:
 	finish_index = clampi(index, 0, finish_labels.size() - 1)
 	_apply_color()
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
 	_update_palette_highlight()
 	_refresh_paint_ui()
 	_update_hint()
@@ -2262,6 +2471,8 @@ func _set_custom_wheel(hue: float, saturation: float) -> void:
 	custom_color_enabled = true
 	paint_color_name = "Свой цвет"
 	_apply_color()
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
 	_refresh_paint_ui()
 	_update_palette_highlight()
 	_update_hint()
@@ -2276,6 +2487,8 @@ func _set_custom_value(value: float) -> void:
 	custom_color_enabled = true
 	paint_color_name = "Свой цвет"
 	_apply_color()
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
 	_refresh_paint_ui()
 	_update_palette_highlight()
 	_update_hint()
@@ -2294,6 +2507,8 @@ func _set_paint_preset(index: int) -> void:
 	saturation_index = saturation_levels.size() - 1
 	finish_index = clampi(int(preset["finish"]), 0, finish_labels.size() - 1)
 	_apply_color()
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
 	_refresh_paint_ui()
 	_update_palette_highlight()
 	_update_hint()
@@ -2306,6 +2521,8 @@ func _reset_paint_color() -> void:
 	finish_index = 0
 	paint_color_name = "Пресет"
 	_apply_color()
+	if not selected_slot.is_empty():
+		_save_slot_state(selected_slot)
 	_refresh_paint_ui()
 	_update_palette_highlight()
 	_update_hint()
@@ -2621,6 +2838,8 @@ func _update_menu_wrist_anchor() -> void:
 
 const CAR_PANEL_W := 0.42
 const CAR_PANEL_H := 0.10
+const CAR_DETAIL_W := 0.76
+const CAR_DETAIL_H := 0.46
 const CAR_PANEL_LIFT_MIN := 0.7
 const CAR_PANEL_FRAME_T := 0.008
 
@@ -2639,6 +2858,7 @@ func _build_car_panel(slot: Dictionary) -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(CAR_PANEL_W, CAR_PANEL_H)
 	bg.mesh = quad
+	slot["panel_bg"] = quad
 	bg.material_override = _make_ui_material(Color(0.05, 0.06, 0.08, 0.9), true)
 	bg.position = Vector3(0, 0, -0.02)
 	panel.add_child(bg)
@@ -2649,6 +2869,7 @@ func _build_car_panel(slot: Dictionary) -> void:
 	bg_body.collision_mask = 0
 	var bg_shape := BoxShape3D.new()
 	bg_shape.size = Vector3(CAR_PANEL_W, CAR_PANEL_H, 0.012)
+	slot["panel_bg_shape"] = bg_shape
 	var bg_col := CollisionShape3D.new()
 	bg_col.shape = bg_shape
 	bg_body.add_child(bg_col)
@@ -2657,7 +2878,21 @@ func _build_car_panel(slot: Dictionary) -> void:
 	colliders.append(bg_body)
 
 	var short_name := str((cars[int(slot["index"])] as Dictionary).get("short", "Car"))
-	_make_ui_label(panel, short_name, 28, Vector3(0.0, 0.0, 0.006), 0.0012, Color(1, 1, 1, 0.95))
+	slot["panel_label"] = _make_ui_label(panel, short_name, 28, Vector3(0.0, 0.0, 0.006), 0.0012, Color(1, 1, 1, 0.95))
+	var detail_label := _make_ui_label(panel, "", 22, Vector3(0.0, -0.055, 0.006), 0.0009, Color(0.92, 0.95, 1.0, 0.95))
+	detail_label.visible = false
+	slot["panel_detail_label"] = detail_label
+	var accent_mesh := MeshInstance3D.new()
+	var accent_quad := QuadMesh.new()
+	accent_quad.size = Vector2(CAR_DETAIL_W - 0.10, 0.012)
+	accent_mesh.mesh = accent_quad
+	var accent_mat := _make_ui_material(Color(0.72, 0.04, 0.04), false)
+	accent_mesh.material_override = accent_mat
+	accent_mesh.position = Vector3(0.0, CAR_DETAIL_H * 0.5 - 0.030, 0.006)
+	accent_mesh.visible = false
+	panel.add_child(accent_mesh)
+	slot["panel_accent"] = accent_mesh
+	slot["panel_accent_mat"] = accent_mat
 
 	# Four thin bars form the outline; hidden until the car is selected.
 	var frame := Node3D.new()
@@ -2670,6 +2905,7 @@ func _build_car_panel(slot: Dictionary) -> void:
 		{"size": Vector3(t, CAR_PANEL_H + 2.0 * t, 0.006), "pos": Vector3(-CAR_PANEL_W * 0.5 - t * 0.5, 0.0, -0.012)},
 		{"size": Vector3(t, CAR_PANEL_H + 2.0 * t, 0.006), "pos": Vector3(CAR_PANEL_W * 0.5 + t * 0.5, 0.0, -0.012)},
 	]
+	var frame_bars: Array = []
 	for b in bars:
 		var bar := MeshInstance3D.new()
 		var box := BoxMesh.new()
@@ -2678,8 +2914,10 @@ func _build_car_panel(slot: Dictionary) -> void:
 		bar.material_override = frame_mat
 		bar.position = b["pos"]
 		frame.add_child(bar)
+		frame_bars.append(bar)
 	panel.add_child(frame)
 	slot["panel_frame"] = frame
+	slot["panel_frame_bars"] = frame_bars
 	frame.visible = false
 
 	var leader := MeshInstance3D.new()
@@ -2702,6 +2940,147 @@ func _build_car_panel(slot: Dictionary) -> void:
 	panel.visible = false
 	leader.visible = false
 	_style_menu_root(panel)
+	slot["panel_mode"] = -1
+	_apply_car_plate_style(slot)
+
+
+func _apply_car_plate_style(slot: Dictionary) -> void:
+	var panel: Node3D = slot.get("panel")
+	if panel == null:
+		return
+	var mode: int = car_plate_mode
+	var w := CAR_DETAIL_W if mode == 1 else CAR_PANEL_W
+	var h := CAR_DETAIL_H if mode == 1 else CAR_PANEL_H
+	slot["panel_size"] = Vector2(w, h)
+	var bg: QuadMesh = slot.get("panel_bg") as QuadMesh
+	if bg != null:
+		bg.size = Vector2(w, h)
+	var bg_shape: BoxShape3D = slot.get("panel_bg_shape") as BoxShape3D
+	if bg_shape != null:
+		bg_shape.size = Vector3(w, h, 0.012)
+	var label: Label3D = slot.get("panel_label") as Label3D
+	var detail: Label3D = slot.get("panel_detail_label") as Label3D
+	var accent: MeshInstance3D = slot.get("panel_accent") as MeshInstance3D
+	var entry: Dictionary = cars[clampi(int(slot["index"]), 0, cars.size() - 1)]
+	if mode == 1:
+		if label != null:
+			label.text = str(entry.get("name", "Car"))
+			label.font_size = 44
+			label.pixel_size = 0.0010
+			label.position = Vector3(0.0, h * 0.5 - 0.060, 0.006)
+		if detail != null:
+			detail.visible = true
+			detail.font_size = 36
+			detail.pixel_size = 0.0010
+			detail.position = Vector3(0.0, -0.055, 0.006)
+		if accent != null:
+			accent.visible = true
+			accent.position = Vector3(0.0, h * 0.5 - 0.030, 0.006)
+			var aq := accent.mesh as QuadMesh
+			if aq != null:
+				aq.size = Vector2(maxf(w - 0.10, 0.2), 0.012)
+	else:
+		if label != null:
+			label.text = str(entry.get("short", "Car"))
+			label.font_size = 28
+			label.pixel_size = 0.0012
+			label.position = Vector3(0.0, 0.0, 0.006)
+		if detail != null:
+			detail.visible = false
+			detail.font_size = 22
+			detail.pixel_size = 0.0009
+		if accent != null:
+			accent.visible = false
+	var t := CAR_PANEL_FRAME_T
+	var frame_bars: Array = slot.get("panel_frame_bars", [])
+	if frame_bars.size() >= 4:
+		var sizes: Array = [
+			Vector3(w + 2.0 * t, t, 0.006),
+			Vector3(w + 2.0 * t, t, 0.006),
+			Vector3(t, h + 2.0 * t, 0.006),
+			Vector3(t, h + 2.0 * t, 0.006),
+		]
+		var positions: Array = [
+			Vector3(0.0, h * 0.5 + t * 0.5, -0.012),
+			Vector3(0.0, -h * 0.5 - t * 0.5, -0.012),
+			Vector3(-w * 0.5 - t * 0.5, 0.0, -0.012),
+			Vector3(w * 0.5 + t * 0.5, 0.0, -0.012),
+		]
+		for i in range(4):
+			var bar: MeshInstance3D = frame_bars[i] as MeshInstance3D
+			if bar == null:
+				continue
+			var box := bar.mesh as BoxMesh
+			if box != null:
+				box.size = sizes[i] as Vector3
+			bar.position = positions[i] as Vector3
+	slot["panel_mode"] = mode
+	slot["panel_detail_cache"] = ""
+	_refresh_car_plate_text(slot)
+
+
+func _refresh_car_plate_text(slot: Dictionary) -> void:
+	if car_plate_mode != 1:
+		return
+	var detail: Label3D = slot.get("panel_detail_label") as Label3D
+	if detail == null:
+		return
+	var text := _car_plate_detail_text(slot)
+	if str(slot.get("panel_detail_cache", "")) != text:
+		detail.text = text
+		slot["panel_detail_cache"] = text
+	var accent_mat: StandardMaterial3D = slot.get("panel_accent_mat") as StandardMaterial3D
+	if accent_mat != null:
+		accent_mat.albedo_color = _slot_color_from_state(slot["state"] as Dictionary)
+
+
+func _car_plate_detail_text(slot: Dictionary) -> String:
+	var idx := clampi(int(slot["index"]), 0, cars.size() - 1)
+	var entry: Dictionary = cars[idx]
+	var st: Dictionary = slot["state"] as Dictionary
+	var lines := PackedStringArray()
+	lines.append("Длина: %s м" % _ru_num(float(entry.get("length", slot["length"]))))
+	var width_fallback := float(slot.get("model_width", 2.0)) * float(slot.get("fit_scale", 1.0))
+	var height_fallback := float(slot.get("roof_y", 0.0))
+	lines.append("Ширина: %s м · Высота: %s м" % [
+		_ru_num(float(entry.get("width", width_fallback))),
+		_ru_num(float(entry.get("height", height_fallback)))
+	])
+	var wheelbase := float(entry.get("wheelbase", 0.0))
+	if wheelbase > 0.0:
+		lines.append("Колёсная база: %s м" % _ru_num(wheelbase))
+	var scale_i := clampi(int(st.get("scale_index", 0)), 0, scale_labels.size() - 1)
+	lines.append("Масштаб: %s" % str(scale_labels[scale_i]))
+	if bool(slot.get("paint_found", false)):
+		var c := _slot_color_from_state(st)
+		lines.append("Цвет: %s · #%s" % [_slot_color_name_from_state(st), c.to_html(false).to_upper()])
+		var finish_i := clampi(int(st.get("finish_index", 0)), 0, finish_labels.size() - 1)
+		lines.append("Покрытие: %s" % str(finish_labels[finish_i]))
+	else:
+		lines.append("Цвет: ливрея (фиксированная)")
+		lines.append("Покрытие: ливрея")
+	return "\n".join(lines)
+
+
+func _slot_color_from_state(st: Dictionary) -> Color:
+	var sat_i := clampi(int(st.get("saturation_index", saturation_levels.size() - 1)), 0, saturation_levels.size() - 1)
+	var sat_mult := float(saturation_levels[sat_i])
+	if bool(st.get("custom_color_enabled", false)):
+		return Color.from_hsv(
+			fposmod(float(st.get("custom_hue", 0.965)), 1.0),
+			clampf(float(st.get("custom_sat", 0.9)) * sat_mult, 0.0, 1.0),
+			clampf(float(st.get("custom_value", 0.34)), 0.0, 1.0)
+		)
+	var ci := clampi(int(st.get("color_index", 0)), 0, colors.size() - 1)
+	var base: Color = colors[ci]
+	return Color.from_hsv(base.h, clampf(base.s * sat_mult, 0.0, 1.0), base.v)
+
+
+func _slot_color_name_from_state(st: Dictionary) -> String:
+	if bool(st.get("custom_color_enabled", false)):
+		return str(st.get("paint_color_name", "Пресет"))
+	var ci := clampi(int(st.get("color_index", 0)), 0, color_labels.size() - 1)
+	return str(color_labels[ci]) if ci >= 0 and ci < color_labels.size() else "Пресет"
 
 
 func _roof_world(slot: Dictionary) -> Vector3:
@@ -2714,20 +3093,25 @@ func _roof_world(slot: Dictionary) -> Vector3:
 
 
 func _update_car_panels() -> void:
-	# Panels stay hidden while the big menu, calibration or driving is active so
-	# they never intercept the pointer meant for the menu.
-	var show := not calibration_mode and not drive_mode and not menu_open
+	# Panels stay hidden while calibration or driving is active. While the menu
+	# is open they remain visible for the «Данные» button, but lose their
+	# collider so the menu pointer cannot hit them.
+	var show := not calibration_mode and not drive_mode and car_plate_mode != 2
 	for slot in car_slots:
 		var panel: Node3D = slot.get("panel")
 		if panel == null:
 			continue
+		if int(slot.get("panel_mode", -1)) != car_plate_mode:
+			_apply_car_plate_style(slot)
+		if car_plate_mode == 1:
+			_refresh_car_plate_text(slot)
 		var root: Node3D = slot.get("root")
 		var visible_now := show and root != null and root.visible
 		panel.visible = visible_now
 		var leader: MeshInstance3D = slot.get("leader")
 		if leader != null:
 			leader.visible = visible_now
-		var layer := 1 if visible_now else 0
+		var layer := 1 if (visible_now and not menu_open) else 0
 		for c in (slot.get("panel_colliders", []) as Array):
 			if c is StaticBody3D:
 				(c as StaticBody3D).collision_layer = layer
@@ -2742,6 +3126,13 @@ func _update_car_panels() -> void:
 		to_cam.y = 0.0
 		if to_cam.length_squared() > 0.0001:
 			panel.rotation.y = atan2(to_cam.x, to_cam.z)
+		# Keep the detailed plate readable at any distance: its apparent width
+		# stays about 22 degrees instead of shrinking to nothing above a 1:1 car.
+		var panel_scale := 1.0
+		if car_plate_mode == 1:
+			var distance := camera.global_position.distance_to(panel.global_position)
+			panel_scale = clampf(distance * 0.505, 0.25, 4.5)
+		panel.scale = Vector3.ONE * panel_scale
 		_update_leader_line(slot)
 
 
@@ -2750,7 +3141,8 @@ func _update_leader_line(slot: Dictionary) -> void:
 	if leader == null:
 		return
 	var panel: Node3D = slot["panel"]
-	var start := panel.global_transform * Vector3(0, -CAR_PANEL_H * 0.5, 0)
+	var panel_size: Vector2 = slot.get("panel_size", Vector2(CAR_PANEL_W, CAR_PANEL_H))
+	var start := panel.global_transform * Vector3(0, -panel_size.y * 0.5, 0)
 	var end := _roof_world(slot)
 	var last_start: Vector3 = slot.get("leader_last_start", Vector3.ZERO)
 	var last_end: Vector3 = slot.get("leader_last_end", Vector3.ZERO)
@@ -2920,7 +3312,7 @@ func _toggle_floor_snap() -> void:
 # lifting and driving must not raise it off the floor, so Y is clamped back
 # every frame while the toggle is on.
 func _apply_floor_snap_clamp() -> void:
-	if not floor_snap_on:
+	if not floor_snap_on or physics_mode:
 		return
 	for slot in car_slots:
 		var slot_root: Node3D = slot.get("root")
@@ -3748,6 +4140,7 @@ func _make_empty_slot() -> Dictionary:
 		"panel": null, "panel_frame": null, "panel_local": Vector3.ZERO,
 		"panel_last_p0": Vector3.ZERO, "panel_last_p2": Vector3.ZERO,
 		"leader": null, "shadow": null,
+		"falling": false, "fall_vel_y": 0.0, "upright_basis": Basis.IDENTITY,
 	}
 
 
@@ -4632,15 +5025,23 @@ func _process(delta: float) -> void:
 	if car_root == null:
 		# Nothing bound: only grip-press selection runs, so a car can be
 		# picked up again without aiming at a plate or body part first.
-		_update_grab()
+		if physics_mode:
+			_update_physics_grab()
+			_update_falling(delta)
+		else:
+			_update_grab()
 		return
 	if not car_root.visible:
 		return
 
-	_update_grab()
-	_apply_floor_snap_clamp()
+	if physics_mode:
+		_update_physics_grab()
+		_update_falling(delta)
+	else:
+		_update_grab()
+		_apply_floor_snap_clamp()
 
-	if turntable_on and not drive_mode and grab_offsets.is_empty():
+	if turntable_on and not physics_mode and not drive_mode and grab_offsets.is_empty():
 		for slot in car_slots:
 			var spin_root: Node3D = slot.get("root")
 			if spin_root != null:
@@ -4651,7 +5052,7 @@ func _process(delta: float) -> void:
 		_apply_floor_snap_clamp()
 		return
 
-	if not desktop_preview and grab_offsets.is_empty():
+	if not desktop_preview and not physics_mode and grab_offsets.is_empty():
 		var lv := left_controller.get_vector2("primary")
 		if lv.length() > 0.15:
 			var cam_basis := camera.global_transform.basis
@@ -4700,6 +5101,10 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 		else:
 			_place_pending_cars()
 	elif button_name == "trigger_click":
+		if physics_mode and not menu_open:
+			# In physics mode the trigger picks a car up and dropping it
+			# releases it; it is not a click on a door or body part.
+			return
 		if side == "right":
 			_click_ray(right_ray)
 		else:
