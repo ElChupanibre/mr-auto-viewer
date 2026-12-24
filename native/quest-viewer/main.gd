@@ -177,6 +177,9 @@ var menu_buttons: Array[StaticBody3D] = []
 var swatch_highlight: MeshInstance3D
 var scale_highlight: MeshInstance3D
 var car_highlight: MeshInstance3D
+var active_car_buttons: Array[StaticBody3D] = []
+var active_car_labels: Array = []
+var active_highlight: MeshInstance3D
 var sat_highlight: MeshInstance3D
 var menu_open := false
 var menu_forced := false
@@ -1033,13 +1036,31 @@ func _build_palette() -> void:
 
 	_add_pegboard_panel(palette_root, Vector2(0.82, 0.40), -0.05, menu_buttons)
 
+	# Active cars row: one button per car currently in the row, so the menu can
+	# switch the active car while the name plates hide behind the GUI.
+	var act_btn_w := 0.14
+	var act_btn_h := 0.045
+	var act_gap := 0.012
+	var act_total := float(MAX_CARS) * act_btn_w + float(MAX_CARS - 1) * act_gap
+	var act_x := -act_total * 0.5 + act_btn_w * 0.5
+	for i in range(MAX_CARS):
+		var act_button := _make_ui_button("ActiveCar_%d" % i, Vector2(act_btn_w, act_btn_h), Color(0.16, 0.2, 0.26, 1.0))
+		act_button.position = Vector3(act_x + float(i) * (act_btn_w + act_gap), 0.115, 0.0)
+		var act_label := _add_button_label(act_button, "", 18)
+		palette_root.add_child(act_button)
+		menu_buttons.append(act_button)
+		active_car_buttons.append(act_button)
+		active_car_labels.append(act_label)
+		act_x += act_btn_w + act_gap
+	active_highlight = _make_highlight(Vector3(act_btn_w + 0.012, act_btn_h + 0.012, 0.002))
+
 	# Car selection row.
 	var car_btn_w := 0.14
 	var car_btn_h := 0.05
 	var car_gap := 0.012
 	var car_total := float(cars.size()) * car_btn_w + float(cars.size() - 1) * car_gap
 	var car_x0 := -car_total * 0.5 + car_btn_w * 0.5
-	var car_y := 0.115
+	var car_y := 0.055
 	for i in range(cars.size()):
 		var button := _make_ui_button("Car_%d" % i, Vector2(car_btn_w, car_btn_h), Color(0.14, 0.16, 0.2, 1.0))
 		button.position = Vector3(car_x0 + float(i) * (car_btn_w + car_gap), car_y, 0.0)
@@ -1054,7 +1075,7 @@ func _build_palette() -> void:
 	var scale_gap := 0.012
 	var scale_total := float(scale_labels.size()) * scale_btn_w + float(scale_labels.size() - 1) * scale_gap
 	var scale_x0 := -scale_total * 0.5 + scale_btn_w * 0.5
-	var scale_y := 0.045
+	var scale_y := -0.01
 	for i in range(scale_labels.size()):
 		var button := _make_ui_button("Scale_%d" % i, Vector2(scale_btn_w, scale_btn_h), Color(0.14, 0.16, 0.2, 1.0))
 		button.position = Vector3(scale_x0 + float(i) * (scale_btn_w + scale_gap), scale_y, 0.0)
@@ -1076,7 +1097,7 @@ func _build_palette() -> void:
 	var nav_x := -(nav_w * float(nav_defs.size()) + nav_gap * float(nav_defs.size() - 1)) * 0.5 + nav_w * 0.5
 	for nd in nav_defs:
 		var nav_button := _make_ui_button(str(nd["name"]), Vector2(nav_w, 0.045), Color(0.15, 0.22, 0.3, 1.0))
-		nav_button.position = Vector3(nav_x, -0.03, 0.0)
+		nav_button.position = Vector3(nav_x, -0.07, 0.0)
 		_add_button_label(nav_button, str(nd["text"]), 20)
 		palette_root.add_child(nav_button)
 		menu_buttons.append(nav_button)
@@ -1093,7 +1114,7 @@ func _build_palette() -> void:
 	for a in actions:
 		var w := float(a["w"])
 		var button := _make_ui_button(str(a["name"]), Vector2(w, 0.05), Color(0.14, 0.16, 0.2, 1.0))
-		button.position = Vector3(0.0, -0.16, 0.0)
+		button.position = Vector3(0.0, -0.155, 0.0)
 		var action_label := _add_button_label(button, str(a["text"]), 22)
 		if str(a["name"]) == "StartStop":
 			start_stop_label = action_label
@@ -1106,14 +1127,14 @@ func _build_palette() -> void:
 
 	# Detach the menu from the view, or pin it back to the view.
 	menu_pin_button = _make_ui_button("MenuPin", Vector2(0.24, 0.04), Color(0.15, 0.27, 0.22, 1.0))
-	menu_pin_button.position = Vector3(-0.21, -0.19, 0.0)
+	menu_pin_button.position = Vector3(-0.21, -0.195, 0.0)
 	menu_pin_label = _add_button_label(menu_pin_button, "Открепить", 20)
 	palette_root.add_child(menu_pin_button)
 	menu_buttons.append(menu_pin_button)
 
 	# Developer credit / contact button (opens Telegram).
 	var dev_button := _make_ui_button("DeveloperTelegram", Vector2(0.40, 0.04), Color(0.10, 0.17, 0.26, 1.0))
-	dev_button.position = Vector3(0.13, -0.19, 0.0)
+	dev_button.position = Vector3(0.13, -0.195, 0.0)
 	_add_button_label(dev_button, "Разработчик: Телеграмм " + DEVELOPER_TELEGRAM, 20)
 	palette_root.add_child(dev_button)
 	menu_buttons.append(dev_button)
@@ -1768,6 +1789,36 @@ func _update_palette_highlight() -> void:
 	if sat_highlight != null and saturation_index >= 0 and saturation_index < sat_buttons.size():
 		var p := sat_buttons[saturation_index].position
 		sat_highlight.position = Vector3(p.x, p.y, -0.005)
+	_update_active_car_row()
+
+
+# The active cars row mirrors the row of cars: labels track each slot's model,
+# empty slots hide, and the highlight follows the selected car.
+func _select_active_car(index: int) -> void:
+	if index < 0 or index >= car_slots.size():
+		return
+	var slot: Dictionary = car_slots[index]
+	if slot != selected_slot:
+		_select_slot(slot)
+
+
+func _update_active_car_row() -> void:
+	var sel_idx := car_slots.find(selected_slot)
+	var main_active := menu_open and not calibration_mode and menu_mode == "main"
+	for i in range(active_car_buttons.size()):
+		var b: StaticBody3D = active_car_buttons[i]
+		var shown := i < car_slots.size()
+		b.visible = shown
+		b.collision_layer = 1 if (shown and main_active) else 0
+		if shown:
+			var slot: Dictionary = car_slots[i]
+			var short_name := str((cars[int(slot["index"])] as Dictionary).get("short", "Car"))
+			active_car_labels[i].text = "%d · %s" % [i + 1, short_name]
+	if active_highlight != null:
+		active_highlight.visible = main_active and sel_idx >= 0 and sel_idx < active_car_buttons.size()
+		if active_highlight.visible:
+			var p: Vector3 = active_car_buttons[sel_idx].position
+			active_highlight.position = Vector3(p.x, p.y, -0.005)
 
 
 func _click_ray(ray: RayCast3D) -> void:
@@ -1876,6 +1927,8 @@ func _click_ray(ray: RayCast3D) -> void:
 		_set_tuning_option(int(collider_name.trim_prefix("TuneOpt_")))
 	elif collider_name.begins_with("Car_"):
 		_set_car(int(collider_name.trim_prefix("Car_")))
+	elif collider_name.begins_with("ActiveCar_"):
+		_select_active_car(int(collider_name.trim_prefix("ActiveCar_")))
 	elif collider_name.begins_with("Sat_"):
 		_set_saturation(int(collider_name.trim_prefix("Sat_")))
 	elif collider_name.begins_with("Color_"):
@@ -2730,6 +2783,7 @@ func _apply_menu_view() -> void:
 	if palette_root != null:
 		palette_root.visible = show_main
 	_set_button_layer(menu_buttons, 1 if show_main else 0)
+	_update_active_car_row()
 	if body_action_button != null and door_nodes.is_empty() and hood_nodes.is_empty() and trunk_nodes.is_empty():
 		body_action_button.collision_layer = 0
 	if paint_root != null:
@@ -3659,6 +3713,7 @@ func _spawn_car(index: int) -> void:
 		y = float((car_slots[row_index - 1]["root"] as Node3D).global_position.y)
 	_place_slot_in_row(slot, row_index, y)
 	_update_panel_selection()
+	_update_active_car_row()
 	_update_hint()
 
 
@@ -3675,6 +3730,8 @@ func _remove_last_car() -> void:
 	if slot == selected_slot and not car_slots.is_empty():
 		selected_slot = {}
 		_select_slot(car_slots[car_slots.size() - 1])
+	_update_palette_highlight()
+	_update_active_car_row()
 	_update_hint()
 
 
@@ -3811,6 +3868,7 @@ func _select_slot(slot: Dictionary) -> void:
 	_apply_scale()
 	_update_body_availability()
 	_update_palette_highlight()
+	_update_active_car_row()
 	_refresh_paint_ui()
 	_update_panel_selection()
 	_update_hint()
@@ -3853,6 +3911,7 @@ func _deselect_all() -> void:
 	two_hand_grab.clear()
 	_update_panel_selection()
 	_update_body_availability()
+	_update_active_car_row()
 	_update_hint()
 
 
