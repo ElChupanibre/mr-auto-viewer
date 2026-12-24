@@ -6,8 +6,10 @@ extends "res://addons/common/start_xr.gd"
 # Shortcuts: right A/X — next colour; right B/Y — next scale; left A/X — next car;
 # left B/Y — place the car in front again.
 # Left stick — move the car on the floor (constant speed, independent of scale);
-# right stick — rotate it; grips grab the car, two grips rotate it in 3D.
-# Scale is preset-only: no two-hand or vertical-stick scaling.
+# right stick — rotate it; each grip grabs the car the hand touches: one hand
+# carries and rotates it in every plane, two grips on one car pinch-scale it.
+# Triggers carry no actions outside drive mode.
+# Scale is menu presets plus a per-hand pinch scale kept per slot.
 # Appearance extras (main menu row): headlights, window tint, chrome delete,
 # environment brightness, colour A/B compare, showroom turntable. The paint
 # panel adds full-look packages (colour + finish + tint + chrome + lights).
@@ -115,8 +117,18 @@ var hood_nodes: Array = []
 var hood_open := false
 var trunk_nodes: Array = []
 var trunk_open := false
+# Per-hand car holds: side -> {"slot", "ctrl_tf", "car_tf"}. A grip press takes
+# the car the hand touches; one hold carries and rotates it, two holds on the
+# same car pinch-scale it. grip_press_pos remembers where each grip went down
+# so a tap (click) is told apart from a hold (drag).
 var grab_offsets: Dictionary = {}
 var two_hand_grab: Dictionary = {}
+var grip_press_pos: Dictionary = {}
+# Per-slot pinch scale from two hands, kept apart from the menu scale preset.
+var hand_scale := 1.0
+const HAND_GRAB_MARGIN := 0.3
+# A grip that goes down and comes up without the hand travelling is a tap.
+const TAP_MOVE := 0.05
 var wheel_nodes: Array = []
 
 const DOOR_ANGLES := {
@@ -192,9 +204,6 @@ var menu_world_anchor: Node3D
 var menu_pin_button: StaticBody3D
 var menu_pin_label: Label3D
 var menu_drag_side := ""
-var menu_drag_controller_start := Vector3.ZERO
-var menu_drag_anchor_start := Vector3.ZERO
-var menu_drag_mode := "slide"
 var menu_drag_ctrl_start := Transform3D.IDENTITY
 var menu_drag_anchor_start_tf := Transform3D.IDENTITY
 # Sub-page with the appearance feature toggles.
@@ -303,8 +312,6 @@ var spawn_buttons: Array = []
 var garage_floor_label: Label3D
 var panel_drag_side := ""
 var panel_drag_slot: Dictionary = {}
-var panel_drag_mode := "slide"
-var panel_drag_controller_start := Vector3.ZERO
 var panel_drag_ctrl_start := Transform3D.IDENTITY
 var panel_drag_panel_start_tf := Transform3D.IDENTITY
 
@@ -681,89 +688,210 @@ func _update_hint() -> void:
 			ab_line = "\nA/B: цвет A записан — выбери второй и нажми A/B"
 		elif not ab_a.is_empty():
 			ab_line = "\nA/B: показан цвет %s — нажми для переключения" % ("B" if ab_show_b else "A")
-		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s\nТриггер — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
+		hint_label.text = "%s · %s\nМашина · масштаб · разделы меню%s%s%s\nХват — кнопка на панели · клик левого стика — закрыть" % [car_name, scale_labels[scale_index], detached_line, feat_line, ab_line]
 	else:
-		var multi_line := "\nНад каждой машиной — панель: граб за фон — двигать, клик — выбрать" if car_slots.size() > 1 else ""
-		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину · два хвата — вращать%s" % [car_name, scale_labels[scale_index], multi_line]
+		var multi_line := "\nНад каждой машиной — панель: граб за фон — двигать, тап — выбрать" if car_slots.size() > 1 else ""
+		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину рукой · одна рука — крутить · два хвата на машине — размер%s" % [car_name, scale_labels[scale_index], multi_line]
 
 
 func _update_grab() -> void:
-	if desktop_preview or drive_mode or menu_open or calibration_mode:
-		grab_offsets.clear()
+	if desktop_preview or drive_mode:
+		_clear_grabs()
+		return
+	# With the menu or the floor calibration open a grip press only clicks the
+	# buttons the ray rests on; cars are not grabbed there.
+	if menu_open or calibration_mode:
+		if not grab_offsets.is_empty():
+			grab_offsets.clear()
+			two_hand_grab.clear()
+		for side in ["left", "right"]:
+			var menu_controller: XRController3D = left_controller if side == "left" else right_controller
+			var menu_ray: RayCast3D = left_ray if side == "left" else right_ray
+			if menu_controller == null:
+				continue
+			var menu_down := menu_controller.get_float("grip") > 0.5
+			if menu_down and not grip_press_pos.has(side):
+				grip_press_pos[side] = {
+					"pos": menu_controller.global_position,
+					"col": menu_ray.get_collider() if menu_ray != null and menu_ray.is_colliding() else null,
+				}
+			elif not menu_down and grip_press_pos.has(side):
+				var tap: Dictionary = grip_press_pos[side]
+				grip_press_pos.erase(side)
+				if menu_ray != null and menu_ray.is_colliding() \
+						and menu_ray.get_collider() == tap.get("col") \
+						and menu_controller.global_position.distance_to(tap["pos"]) < TAP_MOVE \
+						and _collider_is_ui_button(menu_ray.get_collider()):
+					_click_ray(menu_ray)
+		return
+	for side in ["left", "right"]:
+		var controller: XRController3D = left_controller if side == "left" else right_controller
+		var ray: RayCast3D = left_ray if side == "left" else right_ray
+		if controller == null:
+			continue
+		var down := controller.get_float("grip") > 0.5
+		if down and not grip_press_pos.has(side):
+			grip_press_pos[side] = {
+				"pos": controller.global_position,
+				"col": ray.get_collider() if ray != null and ray.is_colliding() else null,
+			}
+			# Proximity grab: the hand takes the nearest car it touches, each
+			# hand on its own. Without a car in reach the press is a tap that
+			# clicks on release instead.
+			var slot := _nearest_slot_to_hand(controller.global_position)
+			if not slot.is_empty():
+				if slot != selected_slot:
+					_select_slot(slot)
+				var root: Node3D = slot.get("root")
+				if root != null:
+					grab_offsets[side] = {
+						"slot": slot,
+						"ctrl_tf": controller.global_transform,
+						"car_tf": root.global_transform,
+					}
+					two_hand_grab.clear()
+					if grab_offsets.has("left") and grab_offsets.has("right") \
+							and (grab_offsets["left"] as Dictionary)["slot"] == slot:
+						_start_two_hand_scale()
+		elif not down and grip_press_pos.has(side):
+			var tap: Dictionary = grip_press_pos[side]
+			if grab_offsets.has(side):
+				grip_press_pos.erase(side)
+				_release_hand_grab(side)
+			else:
+				grip_press_pos.erase(side)
+				if ray != null and ray.is_colliding() and ray.get_collider() == tap.get("col") \
+						and controller.global_position.distance_to(tap["pos"]) < TAP_MOVE:
+					_click_ray(ray)
+	# Two holds on one car pinch-scale it; every other hold carries its car.
+	var both_held := grab_offsets.has("left") and grab_offsets.has("right")
+	var same_slot: bool = both_held \
+		and (grab_offsets["left"] as Dictionary)["slot"] == (grab_offsets["right"] as Dictionary)["slot"]
+	if both_held and same_slot and not two_hand_grab.is_empty():
+		_update_two_hand_scale()
+		return
+	for side in ["left", "right"]:
+		if not grab_offsets.has(side):
+			continue
+		if both_held and same_slot:
+			continue
+		var hold: Dictionary = grab_offsets[side]
+		var slot_root: Node3D = hold["slot"].get("root")
+		if slot_root == null:
+			grab_offsets.erase(side)
+			continue
+		var ctrl: XRController3D = left_controller if side == "left" else right_controller
+		# Rigid follow: the car keeps its pose relative to the hand, so one
+		# hand carries it and rotates it in every plane.
+		var delta := ctrl.global_transform * (hold["ctrl_tf"] as Transform3D).inverse()
+		slot_root.global_transform = delta * (hold["car_tf"] as Transform3D)
+
+
+func _clear_grabs() -> void:
+	grab_offsets.clear()
+	two_hand_grab.clear()
+	grip_press_pos.clear()
+
+
+# The car whose body the hand touches, measured in car-local space: a hand at
+# the roof, side or nose grabs, while a pointing hand held away does not.
+func _nearest_slot_to_hand(pos: Vector3) -> Dictionary:
+	var best: Dictionary = {}
+	var best_dist := INF
+	for slot in car_slots:
+		var root: Node3D = slot.get("root")
+		if root == null or not root.visible:
+			continue
+		var st := slot["state"] as Dictionary
+		var sc := float(scale_factors[int(st.get("scale_index", 0))]) * float(st.get("hand_scale", 1.0))
+		var len := float(slot.get("length", 4.5)) * sc
+		var local := (root.global_transform as Transform3D).affine_inverse() * pos
+		var half := Vector3(len * 0.5, 0.8 * sc, len * 0.22)
+		var offset := Vector3(
+			maxf(absf(local.x) - half.x, 0.0),
+			maxf(absf(local.y - 0.8 * sc) - half.y, 0.0),
+			maxf(absf(local.z) - half.z, 0.0))
+		var d := offset.length()
+		if d < HAND_GRAB_MARGIN and d < best_dist:
+			best_dist = d
+			best = slot
+	return best
+
+
+func _release_hand_grab(side: String) -> void:
+	grab_offsets.erase(side)
+	grip_press_pos.erase(side)
+	if grab_offsets.has("left") and grab_offsets.has("right") \
+			and (grab_offsets["left"] as Dictionary)["slot"] == (grab_offsets["right"] as Dictionary)["slot"]:
+		_start_two_hand_scale()
+		return
+	two_hand_grab.clear()
+	# The hand that keeps holding resumes the carry from where the car stands.
+	for rest in ["left", "right"]:
+		if not grab_offsets.has(rest):
+			continue
+		var hold: Dictionary = grab_offsets[rest]
+		var ctrl: XRController3D = left_controller if rest == "left" else right_controller
+		var root: Node3D = hold["slot"].get("root")
+		if ctrl != null and root != null:
+			hold["ctrl_tf"] = ctrl.global_transform
+			hold["car_tf"] = root.global_transform
+
+
+func _start_two_hand_scale() -> void:
+	if not (grab_offsets.has("left") and grab_offsets.has("right")):
 		two_hand_grab.clear()
 		return
-	var l_down := left_controller.get_float("grip") > 0.5
-	var r_down := right_controller.get_float("grip") > 0.5
-
-	# A grip press selects the car the pointer rests on, unless the pointer is
-	# on a quick panel (that grip drags the panel instead of the car). With no
-	# car bound the press only picks one up; nothing moves until it is bound.
-	if l_down and not grab_offsets.has("left"):
-		if not _ray_points_at_panel(left_ray):
-			_select_slot_under_ray(left_ray)
-			if car_root != null:
-				grab_offsets["left"] = left_controller.global_position - car_root.global_position
+	var hold: Dictionary = grab_offsets["left"]
+	var other: Dictionary = grab_offsets["right"]
+	if hold["slot"] != other["slot"]:
 		two_hand_grab.clear()
-	elif not l_down and grab_offsets.has("left"):
-		grab_offsets.erase("left")
-		two_hand_grab.clear()
-		if r_down and grab_offsets.has("right"):
-			grab_offsets["right"] = right_controller.global_position - car_root.global_position
-
-	if r_down and not grab_offsets.has("right"):
-		if not _ray_points_at_panel(right_ray):
-			_select_slot_under_ray(right_ray)
-			if car_root != null:
-				grab_offsets["right"] = right_controller.global_position - car_root.global_position
-		two_hand_grab.clear()
-	elif not r_down and grab_offsets.has("right"):
-		grab_offsets.erase("right")
-		two_hand_grab.clear()
-		if l_down and grab_offsets.has("left"):
-			grab_offsets["left"] = left_controller.global_position - car_root.global_position
-
-	if l_down and r_down and car_root != null:
-		var p0 := left_controller.global_position
-		var p1 := right_controller.global_position
-		var frame_now := _make_two_hand_frame(p0, p1)
-		if two_hand_grab.is_empty():
-			two_hand_grab = {
-				"frame": frame_now,
-				"car": car_root.global_transform,
-			}
-		else:
-			# Apply the full 3D change of the two-hand frame to the car.  This
-			# lifts, translates and rotates in any plane (including turning the
-			# car upside down), pivoting around the midpoint between the hands.
-			var base_frame: Transform3D = two_hand_grab["frame"]
-			var base_car: Transform3D = two_hand_grab["car"]
-			var delta := frame_now * base_frame.affine_inverse()
-			car_root.global_transform = delta * base_car
-	elif car_root != null and l_down and grab_offsets.has("left"):
-		car_root.global_position = left_controller.global_position - Vector3(grab_offsets["left"])
-	elif car_root != null and r_down and grab_offsets.has("right"):
-		car_root.global_position = right_controller.global_position - Vector3(grab_offsets["right"])
+		return
+	var d := left_controller.global_position.distance_to(right_controller.global_position)
+	if d < 0.05:
+		return
+	two_hand_grab = {
+		"slot": hold["slot"],
+		"d0": d,
+		"s0": _slot_hand_scale(hold["slot"]),
+	}
 
 
-func _make_two_hand_frame(p0: Vector3, p1: Vector3) -> Transform3D:
-	# X follows the line between the hands, Y follows the controllers' up axis
-	# (this supplies roll around that line).  The basis is made orthonormal and
-	# right-handed before use.
-	var x_axis := p1 - p0
-	if x_axis.length_squared() < 0.0001:
-		x_axis = left_controller.global_transform.basis.x
-	x_axis = x_axis.normalized()
-	var up: Vector3 = left_controller.global_transform.basis.y + right_controller.global_transform.basis.y
-	up -= x_axis * up.dot(x_axis)
-	if up.length_squared() < 0.0001:
-		up = left_controller.global_transform.basis.z - x_axis * left_controller.global_transform.basis.z.dot(x_axis)
-	if up.length_squared() < 0.0001:
-		var fallback := Vector3.UP if absf(x_axis.dot(Vector3.UP)) < 0.9 else Vector3.FORWARD
-		up = fallback - x_axis * fallback.dot(x_axis)
-	up = up.normalized()
-	var z_axis := x_axis.cross(up).normalized()
-	up = z_axis.cross(x_axis).normalized()
-	return Transform3D(Basis(x_axis, up, z_axis), (p0 + p1) * 0.5)
+func _slot_hand_scale(slot: Dictionary) -> float:
+	if slot == selected_slot:
+		return hand_scale
+	return float((slot["state"] as Dictionary).get("hand_scale", 1.0))
+
+
+# Bringing the two gripping hands together shrinks the car, spreading them
+# grows it. The pinch scale lives in the slot state, apart from the menu
+# preset, so each car keeps its own hand-made size.
+func _update_two_hand_scale() -> void:
+	var slot: Dictionary = two_hand_grab["slot"]
+	var d := left_controller.global_position.distance_to(right_controller.global_position)
+	var d0 := float(two_hand_grab["d0"])
+	if d < 0.05 or d0 < 0.01:
+		return
+	var hs := clampf(float(two_hand_grab["s0"]) * d / d0, 0.2, 5.0)
+	(slot["state"] as Dictionary)["hand_scale"] = hs
+	if slot == selected_slot:
+		hand_scale = hs
+		_apply_scale()
+	else:
+		var root: Node3D = slot.get("root")
+		if root != null:
+			var st := slot["state"] as Dictionary
+			root.scale = Vector3.ONE * float(scale_factors[int(st.get("scale_index", 0))]) * hs
+
+
+func _collider_is_ui_button(collider: Object) -> bool:
+	for list: Array in [
+		menu_buttons, paint_buttons, body_buttons, feat_buttons,
+		tuning_buttons, spawn_buttons, calibration_buttons,
+	]:
+		if list.has(collider):
+			return true
+	return false
 
 
 func _collect_wheels(root: Node3D, wheels: Array) -> void:
@@ -2341,32 +2469,24 @@ func _update_menu_drag() -> void:
 			var ray: RayCast3D = left_ray if side == "left" else right_ray
 			if controller == null or ray == null:
 				continue
-			var grip_held := controller.get_float("grip") > 0.5
-			var trigger_held := controller.get_float("trigger") > 0.5
-			if not (grip_held or trigger_held):
+			if controller.get_float("grip") <= 0.5:
 				continue
-			if ray.is_colliding() and _collider_is_menu(ray.get_collider()):
+			if ray.is_colliding() and _collider_is_menu(ray.get_collider()) \
+					and not _collider_is_ui_button(ray.get_collider()):
 				menu_drag_side = side
-				# Grip grabs the panel rigidly, so it follows the hand rotation
-				# as well; the trigger only slides it.
-				menu_drag_mode = "hold" if grip_held else "slide"
-				menu_drag_controller_start = controller.global_position
+				# Grip grabs the panel rigidly, so it follows the hand rotation.
 				menu_drag_ctrl_start = controller.global_transform
-				menu_drag_anchor_start = menu_world_anchor.global_position
 				menu_drag_anchor_start_tf = menu_world_anchor.global_transform
 				break
 	if menu_drag_side == "":
 		return
 	var active_controller: XRController3D = left_controller if menu_drag_side == "left" else right_controller
-	var held := active_controller != null and (active_controller.get_float("grip") > 0.5 or active_controller.get_float("trigger") > 0.5)
+	var held := active_controller != null and active_controller.get_float("grip") > 0.5
 	if not held:
 		menu_drag_side = ""
 		return
-	if menu_drag_mode == "hold":
-		var delta := active_controller.global_transform * menu_drag_ctrl_start.inverse()
-		menu_world_anchor.global_transform = delta * menu_drag_anchor_start_tf
-	else:
-		menu_world_anchor.global_position = menu_drag_anchor_start + (active_controller.global_position - menu_drag_controller_start)
+	var delta := active_controller.global_transform * menu_drag_ctrl_start.inverse()
+	menu_world_anchor.global_transform = delta * menu_drag_anchor_start_tf
 
 
 # The XR pose is identity until tracking starts, so the initial world anchor
@@ -2616,16 +2736,6 @@ func _find_slot_for_collider(collider: Object) -> Dictionary:
 	return {}
 
 
-func _pointing_at_car_panel() -> bool:
-	for ray: RayCast3D in [left_ray, right_ray]:
-		if ray == null or not ray.is_colliding():
-			continue
-		var slot := _panel_slot_for_collider(ray.get_collider())
-		if not slot.is_empty() and slot.get("panel") != null:
-			return true
-	return false
-
-
 # Only the selected car's name plate wears the blue outline.
 func _update_panel_selection() -> void:
 	for slot in car_slots:
@@ -2644,9 +2754,7 @@ func _update_car_panel_drag() -> void:
 			var ray: RayCast3D = left_ray if side == "left" else right_ray
 			if controller == null or ray == null or not ray.is_colliding():
 				continue
-			var grip_held := controller.get_float("grip") > 0.5
-			var trigger_held := controller.get_float("trigger") > 0.5
-			if not (grip_held or trigger_held):
+			if controller.get_float("grip") <= 0.5:
 				continue
 			var slot := _panel_slot_for_collider(ray.get_collider())
 			if slot.is_empty():
@@ -2654,20 +2762,22 @@ func _update_car_panel_drag() -> void:
 			var bg := ray.get_collider()
 			if bg == null or str(bg.name) != "QBG":
 				continue
+			# A fresh tap selects the plate; only a moved hold drags it.
+			if grip_press_pos.has(side) \
+					and controller.global_position.distance_to(Vector3(grip_press_pos[side]["pos"])) < 0.04:
+				continue
 			var panel: Node3D = slot.get("panel")
 			if panel == null:
 				continue
 			panel_drag_side = side
 			panel_drag_slot = slot
-			panel_drag_mode = "hold" if grip_held else "slide"
-			panel_drag_controller_start = controller.global_position
 			panel_drag_ctrl_start = controller.global_transform
 			panel_drag_panel_start_tf = panel.global_transform
 			break
 	if panel_drag_side == "":
 		return
 	var active: XRController3D = left_controller if panel_drag_side == "left" else right_controller
-	var held := active != null and (active.get_float("grip") > 0.5 or active.get_float("trigger") > 0.5)
+	var held := active != null and active.get_float("grip") > 0.5
 	if not held:
 		panel_drag_side = ""
 		panel_drag_slot = {}
@@ -2676,12 +2786,8 @@ func _update_car_panel_drag() -> void:
 	if panel2 == null:
 		panel_drag_side = ""
 		return
-	if panel_drag_mode == "hold":
-		var delta := active.global_transform * panel_drag_ctrl_start.inverse()
-		panel2.global_transform = delta * panel_drag_panel_start_tf
-	else:
-		panel2.global_position = panel_drag_panel_start_tf.origin \
-			+ (active.global_position - panel_drag_controller_start)
+	var delta := active.global_transform * panel_drag_ctrl_start.inverse()
+	panel2.global_transform = delta * panel_drag_panel_start_tf
 	# Store the dragged spot as a car-local offset so the plate keeps riding
 	# the car after the drag ends.
 	var drag_root: Node3D = panel_drag_slot.get("root")
@@ -2735,20 +2841,6 @@ func _apply_floor_snap_clamp() -> void:
 func _update_garage_ui() -> void:
 	if garage_floor_label != null:
 		garage_floor_label.text = "Пол: %s" % ("вкл" if floor_snap_on else "выкл")
-
-
-func _ray_points_at_panel(ray: RayCast3D) -> bool:
-	if ray == null or not ray.is_colliding():
-		return false
-	return not _panel_slot_for_collider(ray.get_collider()).is_empty()
-
-
-func _select_slot_under_ray(ray: RayCast3D) -> void:
-	if ray == null or not ray.is_colliding():
-		return
-	var slot := _find_slot_for_collider(ray.get_collider())
-	if not slot.is_empty() and slot != selected_slot:
-		_select_slot(slot)
 
 
 func _layout_action_buttons() -> void:
@@ -3040,8 +3132,7 @@ func _start_drive() -> void:
 	limiter_active = false
 	launch_smoke_time = 1.2
 	_update_tire_smoke(false)
-	grab_offsets.clear()
-	two_hand_grab.clear()
+	_clear_grabs()
 	menu_forced = false
 	_set_menu_open(false)
 	_orient_car_for_driving()
@@ -3552,7 +3643,7 @@ func _default_slot_state() -> Dictionary:
 		"custom_color_enabled": false, "custom_hue": 0.965, "custom_sat": 0.9, "custom_value": 0.34,
 		"paint_color_name": "Пресет",
 		"tint_index": 0, "chrome_deleted": false, "headlights_on": false,
-		"interior_index": 0, "scale_index": 0,
+		"interior_index": 0, "scale_index": 0, "hand_scale": 1.0,
 		"doors_open": false, "hood_open": false, "trunk_open": false,
 	}
 
@@ -3675,8 +3766,7 @@ func _load_car(index: int, keep_current_pose := false) -> void:
 		car_slots.append(slot)
 	if not old.is_empty():
 		_free_slot_nodes(old)
-	grab_offsets.clear()
-	two_hand_grab.clear()
+	_clear_grabs()
 	_update_panel_selection()
 	if menu_open and menu_mode == "tuning":
 		menu_mode = "main"
@@ -3786,6 +3876,7 @@ func _save_slot_state(slot: Dictionary) -> void:
 	st["headlights_on"] = headlights_on
 	st["interior_index"] = interior_index
 	st["scale_index"] = scale_index
+	st["hand_scale"] = hand_scale
 	st["doors_open"] = doors_open
 	st["hood_open"] = hood_open
 	st["trunk_open"] = trunk_open
@@ -3806,6 +3897,7 @@ func _load_slot_state(slot: Dictionary) -> void:
 	headlights_on = bool(st.get("headlights_on", false))
 	interior_index = int(st.get("interior_index", 0))
 	scale_index = int(st.get("scale_index", 0))
+	hand_scale = float(st.get("hand_scale", 1.0))
 	doors_open = bool(st.get("doors_open", false))
 	hood_open = bool(st.get("hood_open", false))
 	trunk_open = bool(st.get("trunk_open", false))
@@ -3907,8 +3999,7 @@ func _deselect_all() -> void:
 	car_base_offset = Vector3.ZERO
 	panel_drag_side = ""
 	panel_drag_slot = {}
-	grab_offsets.clear()
-	two_hand_grab.clear()
+	_clear_grabs()
 	_update_panel_selection()
 	_update_body_availability()
 	_update_active_car_row()
@@ -4345,7 +4436,7 @@ func _apply_color() -> void:
 func _apply_scale() -> void:
 	if car_root == null:
 		return
-	car_root.scale = Vector3.ONE * float(scale_factors[scale_index])
+	car_root.scale = Vector3.ONE * float(scale_factors[scale_index]) * hand_scale
 
 
 func _place_car_in_front() -> void:
@@ -4453,11 +4544,6 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 				_nudge_floor(-0.05)
 			else:
 				_nudge_floor(-floor_y)
-		elif button_name == "trigger_click":
-			if side == "right":
-				_click_ray(right_ray)
-			else:
-				_click_ray(left_ray)
 		return
 	if button_name == "ax_button":
 		if side == "right":
@@ -4469,11 +4555,6 @@ func _on_button_pressed(button_name: String, side: String) -> void:
 			_next_scale()
 		else:
 			_place_pending_cars()
-	elif button_name == "trigger_click":
-		if side == "right":
-			_click_ray(right_ray)
-		else:
-			_click_ray(left_ray)
 	elif button_name == "primary_click":
 		# Left stick click is the single, explicit menu button.
 		if side == "left":
