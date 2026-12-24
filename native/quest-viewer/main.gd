@@ -120,6 +120,7 @@ var preview_drive_throttle := -1.0
 var preview_drive_brake := -1.0
 var preview_drive_steer := 0.0
 var preview_drive_pulse := -1.0
+var preview_drive_reverse_after := -1.0
 var preview_race_elapsed := 0.0
 var preview_race_log := false
 var preview_camera_pitch := -12.0
@@ -143,7 +144,6 @@ var race_ground: StaticBody3D
 var race_steer_current := 0.0
 var race_props_root: Node3D
 var race_ramp_regions: Array = []
-var race_reverse_latched := false
 var vr_track_samples: Array = []
 var vr_track_start := Vector3.ZERO
 var vr_track_start_tangent := Vector3(0.0, 0.0, -1.0)
@@ -154,7 +154,7 @@ var race_saved_transform := Transform3D.IDENTITY
 var race_hidden_slots: Array = []
 const RACE_SCALE_INDEX := 3
 const RACE_SCALE := 0.1
-const RACE_MASS := 1.6
+const RACE_MASS := 2.2
 const RACE_LAYER := 16
 const RACE_GROUND_LAYER := 8
 const RACE_CONE_LAYER := 4
@@ -205,21 +205,18 @@ const DRIVE_HANDBRAKE_DECEL := 35.0
 const MAX_WHEEL_STEER_ANGLE := 0.55
 # Arcade RC-car tuning for the 1:10 race model. Distances are in metres of the
 # scaled car; forces are in engine units of VehicleWheel3D (tuned by preview).
-const RACE_ENGINE_FORCE := 2.4
-const RACE_REVERSE_FORCE := 1.5
-const RACE_BRAKE_FORCE := 0.9
-const RACE_HANDBRAKE_FORCE := 2.8
-const RACE_STEER_ANGLE := 0.48
-const RACE_STEER_RATE := 2.4
-const RACE_GRIP_FRONT := 6.0
-const RACE_GRIP_REAR := 2.2
+const RACE_ENGINE_FORCE := 2.8
+const RACE_REVERSE_FORCE := 1.8
+const RACE_BRAKE_FORCE := 1.0
+const RACE_HANDBRAKE_FORCE := 3.0
+const RACE_STEER_ANGLE := 0.52
+const RACE_STEER_RATE := 2.0
+const RACE_GRIP_FRONT := 5.5
+const RACE_GRIP_REAR := 1.8
 const RACE_MAX_SPEED_FOR_AUDIO := 2.8
 const RACE_DAMPING_COMPRESSION := 0.75
 const RACE_DAMPING_RELAXATION := 0.85
 const ENGINE_SAMPLE_PATH := "res://audio/engine_v8.wav"
-const RC_ENGINE_SAMPLE_PATH := "res://audio/rc_motor.wav"
-const RC_ENGINE_PITCH_IDLE := 0.85
-const RC_ENGINE_PITCH_RANGE := 1.90
 const DEVELOPER_TELEGRAM := "@El_Chupan1bre"
 const DEVELOPER_URL := "https://t.me/El_Chupan1bre"
 const PART_HIT_LAYER := 2
@@ -592,6 +589,8 @@ func _start_desktop_preview() -> void:
 			preview_drive_brake = float(arg.trim_prefix("--preview-drive-brake="))
 		elif arg.begins_with("--preview-drive-pulse="):
 			preview_drive_pulse = float(arg.trim_prefix("--preview-drive-pulse="))
+		elif arg.begins_with("--preview-drive-reverse-after="):
+			preview_drive_reverse_after = float(arg.trim_prefix("--preview-drive-reverse-after="))
 		elif arg == "--preview-race-log":
 			preview_race_log = true
 		elif arg.begins_with("--preview-pitch="):
@@ -790,7 +789,7 @@ func _update_hint() -> void:
 	if drive_mode and not menu_open:
 		var kmh := int(round(abs(drive_speed) * 3.6))
 		var race_env := "VR-комната" if vr_room_enabled else "AR-пол"
-		hint_label.text = "Заезд 1:10 · %s · %d км/ч\nГаз — верхний курок справа · тормоз — нижний курок справа\nРучник — A · руль — правый стик · меню — левый стик" % [race_env, kmh]
+		hint_label.text = "Заезд 1:10 · %s · %d км/ч\nГаз — верхний курок справа · тормоз/реверс — нижний курок справа\nРучник — нижний курок слева · руль — правый стик · меню — левый стик" % [race_env, kmh]
 		return
 	var car_name := ""
 	if car_index >= 0 and car_index < cars.size():
@@ -4092,7 +4091,6 @@ func _start_drive() -> void:
 	drive_mode = true
 	engine_running = true
 	drive_speed = 0.0
-	race_reverse_latched = false
 	race_steer_current = 0.0
 	preview_race_elapsed = 0.0
 	engine_rev = 0.16
@@ -4112,8 +4110,8 @@ func _start_drive() -> void:
 	_ensure_engine_audio()
 	if engine_player != null:
 		engine_player.global_position = car_root.global_position + Vector3.UP * 0.10
-		engine_player.pitch_scale = RC_ENGINE_PITCH_IDLE + engine_rev * RC_ENGINE_PITCH_RANGE
-		engine_player.volume_db = -28.0 + engine_rev * 8.0
+		engine_player.pitch_scale = ENGINE_PITCH_IDLE + engine_rev * ENGINE_PITCH_RANGE
+		engine_player.volume_db = -19.0 + engine_rev * 10.0
 		engine_player.play()
 	_update_start_button_label()
 	_update_hint()
@@ -4124,7 +4122,6 @@ func _stop_drive(exit_vr: bool = true) -> void:
 	drive_mode = false
 	engine_running = false
 	drive_speed = 0.0
-	race_reverse_latched = false
 	race_steer_current = 0.0
 	engine_rev = 0.0
 	limiter_time = 0.0
@@ -4284,9 +4281,9 @@ func _remove_race_body() -> void:
 func _ensure_engine_audio() -> void:
 	if engine_player != null:
 		return
-	var stream := load(RC_ENGINE_SAMPLE_PATH) as AudioStreamWAV
+	var stream := load(ENGINE_SAMPLE_PATH) as AudioStreamWAV
 	if stream == null:
-		push_error("RC motor sample not found: " + RC_ENGINE_SAMPLE_PATH)
+		push_error("Engine sample not found: " + ENGINE_SAMPLE_PATH)
 		return
 	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	stream.loop_begin = 0
@@ -4319,12 +4316,17 @@ func _update_drive(delta: float) -> void:
 		throttle = right_controller.get_float("trigger")
 		brake = right_controller.get_float("grip")
 		steer = right_controller.get_vector2("primary").x
-		handbrake = 1.0 if right_controller.is_button_pressed("ax_button") else 0.0
+		# Left grip is the handbrake so throttle/steer stay fully usable on the
+		# right controller.
+		handbrake = left_controller.get_float("grip")
 	if desktop_preview and preview_drive_throttle >= 0.0:
 		throttle = preview_drive_throttle
-	if desktop_preview and preview_drive_pulse > 0.0:
+	if desktop_preview and (preview_drive_pulse > 0.0 or preview_drive_reverse_after > 0.0):
 		preview_race_elapsed += delta
-		if preview_race_elapsed > preview_drive_pulse:
+		if preview_drive_reverse_after > 0.0 and preview_race_elapsed > preview_drive_reverse_after:
+			throttle = 0.0
+			brake = 1.0
+		elif preview_drive_pulse > 0.0 and preview_race_elapsed > preview_drive_pulse:
 			throttle = 0.0
 			brake = 0.0
 	if desktop_preview and preview_drive_brake >= 0.0:
@@ -4351,46 +4353,35 @@ func _update_drive(delta: float) -> void:
 	var steer_target := -steer * RACE_STEER_ANGLE if controls_enabled else 0.0
 	race_steer_current = move_toward(race_steer_current, steer_target, RACE_STEER_RATE * delta)
 	race_body.steering = race_steer_current
-	var rear_grip := RACE_GRIP_REAR * (0.45 if handbrake_active else 1.0)
+	# Rear grip drops as the steering input grows (and further on the handbrake),
+	# so a sharp turn carries the tail out a little instead of railing the car.
+	var rear_grip := RACE_GRIP_REAR * lerpf(1.0, 0.55, clampf(absf(steer), 0.0, 1.0))
+	if handbrake_active:
+		rear_grip *= 0.35
 	for wheel in race_wheels:
 		wheel.engine_force = 0.0
 		wheel.brake = 0.0
 		wheel.wheel_friction_slip = RACE_GRIP_FRONT if wheel.use_as_steering else rear_grip
-	if not controls_enabled:
-		race_reverse_latched = false
 	if controls_enabled:
 		if handbrake_active:
-			race_reverse_latched = false
 			# Handbrake locks the rear pair; the front pair keeps rolling and
 			# steering, which gives the RC car its slide.
 			for wheel in race_wheels:
 				if wheel.use_as_traction:
 					wheel.brake = RACE_HANDBRAKE_FORCE
 		elif throttle > 0.05:
-			race_reverse_latched = false
 			for wheel in race_wheels:
 				if wheel.use_as_traction:
 					# VehicleBody3D's positive engine_force drives along its +Z;
 					# the model faces -Z, so forward is negative engine force.
 					wheel.engine_force = -RACE_ENGINE_FORCE * throttle
 		elif brake > 0.05:
-			if drive_speed > 0.25:
-				race_reverse_latched = false
-				for wheel in race_wheels:
-					wheel.brake = RACE_BRAKE_FORCE * brake
-			elif drive_speed < -0.25 and not race_reverse_latched:
-				for wheel in race_wheels:
-					wheel.brake = RACE_BRAKE_FORCE * brake
-			else:
-				# Holding the lower trigger from a stop stays in reverse until
-				# it is released. Switching between brake and reverse every frame
-				# around zero speed made the car hop and stutter.
-				race_reverse_latched = true
-				for wheel in race_wheels:
-					if wheel.use_as_traction:
-						wheel.engine_force = RACE_REVERSE_FORCE * brake
-		else:
-			race_reverse_latched = false
+			# Lower trigger = brake that turns into reverse. Driving reverse
+			# torque against forward motion gives the same smooth roll-through
+			# as reverse -> forward, without a momentary handbrake lock.
+			for wheel in race_wheels:
+				if wheel.use_as_traction:
+					wheel.engine_force = RACE_REVERSE_FORCE * brake
 	else:
 		# Menu open: hold the car so it does not drive into a wall while the
 		# player switches the VR room or the next setting.
@@ -4415,11 +4406,11 @@ func _update_drive(delta: float) -> void:
 			limiter_active = false
 		if engine_player != null:
 			engine_player.global_position = car_root.global_position + Vector3.UP * 0.10
-			var pitch := RC_ENGINE_PITCH_IDLE + engine_rev * RC_ENGINE_PITCH_RANGE
-			var vol := -28.0 + engine_rev * 8.0 + throttle * 1.0
+			var pitch := ENGINE_PITCH_IDLE + engine_rev * ENGINE_PITCH_RANGE
+			var vol := -19.0 + engine_rev * 10.0 + throttle * 2.0
 			if limiter_active:
-				pitch += 0.05 * sin(TAU * 24.0 * limiter_time)
-				vol -= 3.0 * (0.5 + 0.5 * sin(TAU * 16.0 * limiter_time))
+				pitch += 0.030 * sin(TAU * 24.0 * limiter_time)
+				vol -= 4.0 * (0.5 + 0.5 * sin(TAU * 16.0 * limiter_time))
 			engine_player.pitch_scale = pitch
 			engine_player.volume_db = vol
 
@@ -4458,7 +4449,7 @@ func _update_drive(delta: float) -> void:
 		print("RACE pos=", race_body.global_position, " rot_y=", race_body.rotation.y,
 			" speed=", drive_speed, " lat=", lat_speed, " skid=", skid,
 			" vy=", race_body.linear_velocity.y,
-			" reverse=", race_reverse_latched, " brake=", brake, " hb=", handbrake, " t=", preview_race_elapsed)
+			" brake=", brake, " hb=", handbrake, " t=", preview_race_elapsed)
 	if not menu_open:
 		_update_hint()
 
