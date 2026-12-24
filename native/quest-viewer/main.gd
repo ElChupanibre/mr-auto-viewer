@@ -183,6 +183,7 @@ var menu_forced := false
 var menu_mode := "main"
 var menu_anchor := Vector3(0.0, -0.08, -1.0)
 var menu_eye_anchor_pending := true
+const WRIST_MENU_OFFSET := Vector3(0.0, 0.03, 0.08)
 var menu_detached := false
 var menu_world_anchor: Node3D
 var menu_pin_button: StaticBody3D
@@ -946,6 +947,25 @@ func _setup_rays() -> void:
 	left_beam = _make_beam(left_ray)
 	right_ray = _make_ray(right_controller)
 	right_beam = _make_beam(right_ray)
+	_make_hand_brick(left_controller)
+	_make_hand_brick(right_controller)
+
+
+# A plain brick on each hand, drawn on the pointer layer: it shows where the
+# hand sits relative to the menu, the cars and the beam while everything moves.
+func _make_hand_brick(controller: XRController3D) -> MeshInstance3D:
+	var brick := MeshInstance3D.new()
+	brick.name = "HandBrick"
+	var box := BoxMesh.new()
+	box.size = Vector3(0.05, 0.05, 0.11)
+	brick.mesh = box
+	var brick_mat := _make_ui_material(Color(0.45, 0.8, 1.0, 0.55), true)
+	brick_mat.no_depth_test = true
+	brick_mat.render_priority = 20
+	brick.material_override = brick_mat
+	brick.position = Vector3(0.0, 0.01, 0.02)
+	controller.add_child(brick)
+	return brick
 
 
 func _make_ray(controller: XRController3D) -> RayCast3D:
@@ -2236,13 +2256,8 @@ func _set_menu_detached(detached: bool) -> void:
 				node.reparent(menu_world_anchor, true)
 		menu_detached = true
 	else:
-		for entry in _menu_roots():
-			var node: Node3D = entry["node"]
-			if node == null:
-				continue
-			if node.get_parent() != camera:
-				node.reparent(camera, false)
-			node.transform = Transform3D(Basis.IDENTITY, menu_anchor + entry["offset"])
+		# Attached: the anchor rides above the left wrist; _update_menu_wrist_anchor
+		# moves it every frame, so the roots stay parented to the anchor.
 		menu_detached = false
 	_update_menu_pin_label()
 	_update_hint()
@@ -2317,6 +2332,26 @@ func _menu_eye_anchor() -> void:
 		menu_world_anchor.global_transform = camera.global_transform \
 			* Transform3D(Basis.IDENTITY, menu_anchor)
 	menu_eye_anchor_pending = false
+
+
+# While attached, the menu anchor rides above the left wrist and keeps facing
+# the viewer, so the panel works as a wrist display you can glance at.
+func _update_menu_wrist_anchor() -> void:
+	if menu_detached or menu_world_anchor == null or left_controller == null:
+		return
+	var xf := left_controller.global_transform
+	var pos := xf.origin + xf.basis * WRIST_MENU_OFFSET
+	menu_world_anchor.global_position = pos
+	var to_cam := camera.global_position - pos
+	if to_cam.length_squared() < 0.0001:
+		return
+	var z_axis := to_cam.normalized()
+	var x_axis := Vector3.UP.cross(z_axis)
+	if x_axis.length_squared() < 0.0001:
+		return
+	x_axis = x_axis.normalized()
+	var y_axis := z_axis.cross(x_axis)
+	menu_world_anchor.basis = Basis(x_axis, y_axis, z_axis)
 
 
 # ---- Per-car quick panel + spline leader ------------------------------------
@@ -4277,6 +4312,7 @@ func _process(delta: float) -> void:
 	_update_pointer(right_ray, right_beam)
 	_update_menu_drag()
 	_menu_eye_anchor()
+	_update_menu_wrist_anchor()
 	_update_car_panels()
 	_update_car_panel_drag()
 	if not desktop_preview and recenter_countdown > 0:
@@ -4284,20 +4320,10 @@ func _process(delta: float) -> void:
 		if recenter_countdown == 0:
 			XRServer.center_on_hmd(XRServer.RESET_BUT_KEEP_TILT, true)
 	if not desktop_preview and left_beam != null:
-		var show_pointers := menu_open or calibration_mode
-		# The pointer shows while a bound car is pickable, and also when
-		# nothing is bound but the ray rests on a car part or a name plate, so
-		# the viewer can aim at a re-selection target.
-		var can_pick := (
-			not drive_mode and not menu_open and not calibration_mode
-			and (
-				(car_root != null and car_root.visible)
-				or _pointer_on_openable(left_ray) or _pointer_on_openable(right_ray)
-				or _ray_points_at_panel(left_ray) or _ray_points_at_panel(right_ray)
-			)
-		)
-		left_beam.visible = show_pointers or (can_pick and (_pointer_on_openable(left_ray) or _ray_points_at_panel(left_ray)))
-		right_beam.visible = show_pointers or (can_pick and (_pointer_on_openable(right_ray) or _ray_points_at_panel(right_ray)))
+		# The pointer stays on at all times: it is the standing reference for
+		# where each hand points, not just a hover hint.
+		left_beam.visible = true
+		right_beam.visible = true
 	if place_pending and not calibration_mode:
 		frames_since_load += 1
 		if camera.global_position.y > 0.3 or frames_since_load > 120:
