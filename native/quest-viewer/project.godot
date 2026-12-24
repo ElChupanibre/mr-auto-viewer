@@ -22,5 +22,6 @@ openxr/enabled.macos=false
 openxr/environment_blend_mode=2
 openxr/reference_space=1
 shaders/enabled=true
+openxr/foveation_with_subsampled_images=false
 openxr/extensions/meta/render_model=true
-openxr/extensions/meta/passthrough=true
+openxr/extensions/meta/passthrough=false
