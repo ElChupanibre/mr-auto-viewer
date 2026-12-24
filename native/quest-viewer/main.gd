@@ -912,6 +912,17 @@ func _make_beam(ray: RayCast3D) -> MeshInstance3D:
 	return beam
 
 
+func _update_ray_masks() -> void:
+	# The menu is drawn over everything while open, so the pointer must treat
+	# it as the nearest surface too: car parts stop intercepting the ray, the
+	# beam lands on the panel and clicks never miss behind the body.
+	var mask := 1 if menu_open else (1 | PART_HIT_LAYER)
+	if left_ray != null:
+		left_ray.collision_mask = mask
+	if right_ray != null:
+		right_ray.collision_mask = mask
+
+
 func _update_pointer(ray: RayCast3D, beam: MeshInstance3D) -> void:
 	if ray == null or beam == null:
 		return
@@ -3388,6 +3399,7 @@ func _process(delta: float) -> void:
 	if car_root == null:
 		return
 	_update_doors(delta)
+	_update_ray_masks()
 	_update_pointer(left_ray, left_beam)
 	_update_pointer(right_ray, right_beam)
 	_update_menu_drag()
