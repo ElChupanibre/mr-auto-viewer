@@ -182,6 +182,7 @@ var menu_open := false
 var menu_forced := false
 var menu_mode := "main"
 var menu_anchor := Vector3(0.0, -0.08, -1.0)
+var menu_eye_anchor_pending := true
 var menu_detached := false
 var menu_world_anchor: Node3D
 var menu_pin_button: StaticBody3D
@@ -2300,6 +2301,24 @@ func _update_menu_drag() -> void:
 		menu_world_anchor.global_position = menu_drag_anchor_start + (active_controller.global_position - menu_drag_controller_start)
 
 
+# The XR pose is identity until tracking starts, so the initial world anchor
+# would drop the menu on the floor. Once the head pose is valid, put the menu
+# at eye level in front of the viewer. A manual drag cancels the one-time
+# placement so the viewer never gets yanked mid-gesture.
+func _menu_eye_anchor() -> void:
+	if not menu_eye_anchor_pending:
+		return
+	if menu_drag_side != "":
+		menu_eye_anchor_pending = false
+		return
+	if camera.global_position.y < 0.5:
+		return
+	if menu_world_anchor != null:
+		menu_world_anchor.global_transform = camera.global_transform \
+			* Transform3D(Basis.IDENTITY, menu_anchor)
+	menu_eye_anchor_pending = false
+
+
 # ---- Per-car quick panel + spline leader ------------------------------------
 
 const CAR_PANEL_W := 0.42
@@ -4257,6 +4276,7 @@ func _process(delta: float) -> void:
 	_update_pointer(left_ray, left_beam)
 	_update_pointer(right_ray, right_beam)
 	_update_menu_drag()
+	_menu_eye_anchor()
 	_update_car_panels()
 	_update_car_panel_drag()
 	if not desktop_preview and recenter_countdown > 0:
