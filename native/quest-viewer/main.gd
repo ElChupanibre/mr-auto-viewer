@@ -706,6 +706,7 @@ func _update_grab() -> void:
 		return
 	for side in ["left", "right"]:
 		var controller: XRController3D = left_controller if side == "left" else right_controller
+		var ray: RayCast3D = left_ray if side == "left" else right_ray
 		if controller == null:
 			continue
 		var down := controller.get_float("grip") > 0.5
@@ -717,6 +718,12 @@ func _update_grab() -> void:
 			if controller.get_float("trigger") > 0.5:
 				continue
 			var slot := _nearest_slot_to_hand(controller.global_position)
+			if slot.is_empty() and ray != null and ray.is_colliding():
+				# No car under the hand: a press aimed at a car still takes it,
+				# while a press on a name plate leaves it to the plate drag.
+				var col: Object = ray.get_collider()
+				if _panel_slot_for_collider(col).is_empty():
+					slot = _find_slot_for_collider(col)
 			if slot.is_empty():
 				continue
 			if slot != selected_slot:
@@ -863,14 +870,7 @@ func _update_two_hand_scale() -> void:
 			root.scale = Vector3.ONE * float(scale_factors[int(st.get("scale_index", 0))]) * hs
 
 
-func _collider_is_ui_button(collider: Object) -> bool:
-	for list: Array in [
-		menu_buttons, paint_buttons, body_buttons, feat_buttons,
-		tuning_buttons, spawn_buttons, calibration_buttons,
-	]:
-		if list.has(collider):
-			return true
-	return false
+
 
 
 func _collect_wheels(root: Node3D, wheels: Array) -> void:
@@ -2450,8 +2450,7 @@ func _update_menu_drag() -> void:
 				continue
 			if controller.get_float("grip") <= 0.5:
 				continue
-			if ray.is_colliding() and _collider_is_menu(ray.get_collider()) \
-					and not _collider_is_ui_button(ray.get_collider()):
+			if ray.is_colliding() and _collider_is_menu(ray.get_collider()):
 				menu_drag_side = side
 				# Grip grabs the panel rigidly, so it follows the hand rotation.
 				menu_drag_ctrl_start = controller.global_transform
