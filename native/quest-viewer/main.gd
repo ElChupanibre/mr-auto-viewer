@@ -1754,10 +1754,11 @@ func _click_ray(ray: RayCast3D) -> void:
 				int(collider.get_meta("openable_index"))
 			)
 		return
-	# Quick panels floating over the cars: colour swatches and feature toggles.
+	# Name plates floating over the cars: tapping one selects that car.
 	var panel_slot := _panel_slot_for_collider(collider)
 	if not panel_slot.is_empty():
-		_handle_car_panel_click(panel_slot, str(collider.name))
+		if panel_slot != selected_slot:
+			_select_slot(panel_slot)
 		return
 	var collider_name := str(collider.name)
 	if collider_name == "CalibConfirm":
@@ -2263,10 +2264,13 @@ func _update_menu_drag() -> void:
 
 # ---- Per-car quick panel + spline leader ------------------------------------
 
-const CAR_PANEL_W := 0.56
-const CAR_PANEL_H := 0.22
+const CAR_PANEL_W := 0.42
+const CAR_PANEL_H := 0.10
 const CAR_PANEL_LIFT_MIN := 0.7
+const CAR_PANEL_FRAME_T := 0.008
 
+# Name plate floating over a car: just the model name on a dark board. Tapping
+# it selects the car; the selected one wears a blue outline.
 func _build_car_panel(slot: Dictionary) -> void:
 	var panel := Node3D.new()
 	panel.name = "CarPanel"
@@ -2298,37 +2302,30 @@ func _build_car_panel(slot: Dictionary) -> void:
 	colliders.append(bg_body)
 
 	var short_name := str((cars[int(slot["index"])] as Dictionary).get("short", "Car"))
-	slot["panel_name"] = _make_ui_label(panel, short_name, 24, Vector3(0.0, CAR_PANEL_H * 0.5 - 0.033, 0.006), 0.0007, Color(1, 1, 1, 0.95))
+	_make_ui_label(panel, short_name, 28, Vector3(0.0, 0.0, 0.006), 0.0012, Color(1, 1, 1, 0.95))
 
-	var sw := 0.042
-	var sg := 0.006
-	var total := float(colors.size()) * sw + float(colors.size() - 1) * sg
-	var x := -total * 0.5 + sw * 0.5
-	for i in range(colors.size()):
-		var button := _make_ui_button("QColor_%d" % i, Vector2(sw, 0.03), colors[i])
-		button.position = Vector3(x, 0.016, 0.0)
-		panel.add_child(button)
-		colliders.append(button)
-		x += sw + sg
-
-	var q_defs: Array = [
-		{"name": "QTint", "text": "Тон", "w": 0.16},
-		{"name": "QChrome", "text": "Хром", "w": 0.16},
-		{"name": "QLights", "text": "Фары", "w": 0.16},
+	# Four thin bars form the outline; hidden until the car is selected.
+	var frame := Node3D.new()
+	frame.name = "PanelFrame"
+	var frame_mat := _make_ui_material(Color(0.30, 0.72, 1.0, 1.0), false)
+	var t := CAR_PANEL_FRAME_T
+	var bars: Array = [
+		{"size": Vector3(CAR_PANEL_W + 2.0 * t, t, 0.006), "pos": Vector3(0.0, CAR_PANEL_H * 0.5 + t * 0.5, -0.012)},
+		{"size": Vector3(CAR_PANEL_W + 2.0 * t, t, 0.006), "pos": Vector3(0.0, -CAR_PANEL_H * 0.5 - t * 0.5, -0.012)},
+		{"size": Vector3(t, CAR_PANEL_H + 2.0 * t, 0.006), "pos": Vector3(-CAR_PANEL_W * 0.5 - t * 0.5, 0.0, -0.012)},
+		{"size": Vector3(t, CAR_PANEL_H + 2.0 * t, 0.006), "pos": Vector3(CAR_PANEL_W * 0.5 + t * 0.5, 0.0, -0.012)},
 	]
-	var qg := 0.012
-	var qtotal := qg * float(q_defs.size() - 1)
-	for q in q_defs:
-		qtotal += float(q["w"])
-	var qx := -qtotal * 0.5
-	for q in q_defs:
-		var qw := float(q["w"])
-		var qb := _make_ui_button(str(q["name"]), Vector2(qw, 0.042), Color(0.14, 0.16, 0.2, 1.0))
-		qb.position = Vector3(qx + qw * 0.5, -0.052, 0.0)
-		_add_button_label(qb, str(q["text"]), 16)
-		panel.add_child(qb)
-		colliders.append(qb)
-		qx += qw + qg
+	for b in bars:
+		var bar := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = b["size"]
+		bar.mesh = box
+		bar.material_override = frame_mat
+		bar.position = b["pos"]
+		frame.add_child(bar)
+	panel.add_child(frame)
+	slot["panel_frame"] = frame
+	frame.visible = false
 
 	var leader := MeshInstance3D.new()
 	leader.name = "CarLeader"
@@ -2475,27 +2472,12 @@ func _pointing_at_car_panel() -> bool:
 	return false
 
 
-func _handle_car_panel_click(slot: Dictionary, button_name: String) -> void:
-	if slot != selected_slot:
-		_select_slot(slot)
-	if button_name == "QBG":
-		return
-	elif button_name.begins_with("QColor_"):
-		_set_color(int(button_name.trim_prefix("QColor_")))
-	elif button_name == "QTint":
-		_cycle_tint()
-	elif button_name == "QChrome":
-		_toggle_chrome()
-	elif button_name == "QLights":
-		_toggle_headlights()
-
-
+# Only the selected car's name plate wears the blue outline.
 func _update_panel_selection() -> void:
 	for slot in car_slots:
-		var lbl: Label3D = slot.get("panel_name")
-		if lbl == null:
-			continue
-		lbl.modulate = Color(0.5, 0.95, 1.0, 1.0) if slot == selected_slot else Color(1, 1, 1, 0.95)
+		var frame: Node3D = slot.get("panel_frame")
+		if frame != null:
+			frame.visible = slot == selected_slot
 
 
 func _update_car_panel_drag() -> void:
@@ -3387,7 +3369,7 @@ func _make_empty_slot() -> Dictionary:
 		"doors": [], "hood": [], "trunk": [], "wheels": [],
 		"tuning_groups": [], "tuning_selection": [], "tuning_group_index": 0,
 		"tuning_base_parts": {}, "tuning_mod_parts": {}, "mods_root": null,
-		"panel": null, "panel_name": null, "panel_detached": false,
+		"panel": null, "panel_frame": null, "panel_detached": false,
 		"panel_last_p0": Vector3.ZERO, "panel_last_p2": Vector3.ZERO,
 		"leader": null,
 	}
