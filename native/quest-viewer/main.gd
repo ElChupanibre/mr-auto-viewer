@@ -1855,7 +1855,9 @@ func _update_doors(delta: float) -> void:
 
 func _setup_rays() -> void:
 	left_ray = _make_ray(left_controller)
+	left_beam = _make_beam(left_ray)
 	right_ray = _make_ray(right_controller)
+	right_beam = _make_beam(right_ray)
 
 
 # A plain brick on each hand, drawn on the pointer layer: it shows where the
@@ -6087,10 +6089,14 @@ func _process(delta: float) -> void:
 		if recenter_countdown == 0:
 			XRServer.center_on_hmd(XRServer.RESET_BUT_KEEP_TILT, true)
 	if not desktop_preview and left_beam != null:
-		# The pointer stays on at all times: it is the standing reference for
-		# where each hand points, not just a hover hint.
-		left_beam.visible = true
-		right_beam.visible = true
+		# The beams are only the "what am I pointing at" helper: visible
+		# while aiming at openable car parts or while the menu / calibration
+		# needs a pointer. No permanent blue markers.
+		var show_pointers := menu_open or calibration_mode
+		var can_pick := not drive_mode and not menu_open and not calibration_mode \
+			and car_root != null and car_root.visible
+		left_beam.visible = show_pointers or (can_pick and _pointer_on_openable(left_ray))
+		right_beam.visible = show_pointers or (can_pick and _pointer_on_openable(right_ray))
 	if place_pending and not calibration_mode:
 		frames_since_load += 1
 		if camera.global_position.y > 0.3 or frames_since_load > 120:
