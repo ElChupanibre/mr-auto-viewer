@@ -261,7 +261,7 @@ var floor_saved_height := 0.0
 var table_saved_height := TABLE_HEIGHT
 var physics_mode := false
 var physics_toggle_label: Label3D
-var car_plate_mode := 0
+var car_plate_mode := 2
 var data_button_label: Label3D
 var calibration_root: Node3D
 var calibration_buttons: Array[StaticBody3D] = []
@@ -816,7 +816,7 @@ func _update_hint() -> void:
 	if drive_mode and not menu_open:
 		var kmh := int(round(abs(drive_speed) * 3.6))
 		var race_env := "VR-комната" if vr_room_enabled else "AR-пол"
-		hint_label.text = "Заезд 1:10 · %s · %d км/ч\nГаз — верхний курок справа · тормоз/реверс — нижний курок справа\nРучник (передние) — нижний курок слева · руль — правый стик · меню — левый стик" % [race_env, kmh]
+		hint_label.text = "Race 1:10 · %s · %d км/ч\nГаз — верхний курок справа · тормоз/реверс — нижний курок справа\nРучник (передние) — нижний курок слева · руль — правый стик · меню — левый стик" % [race_env, kmh]
 		return
 	var car_name := ""
 	if car_index >= 0 and car_index < cars.size():
@@ -878,28 +878,19 @@ func _update_grab() -> void:
 		return
 	for side in ["left", "right"]:
 		var controller: XRController3D = left_controller if side == "left" else right_controller
-		var ray: RayCast3D = left_ray if side == "left" else right_ray
 		if controller == null:
 			continue
 		var down := controller.get_float("grip") > 0.5
 		if down and not grip_press_pos.has(side):
 			grip_press_pos[side] = controller.global_position
-			# Proximity grab: the hand takes the nearest car it touches, each
-			# hand on its own. A hand holding the trigger never grabs: clicks
-			# live on the trigger, the trigger never moves a car.
+			# Grab the active car anywhere in the air: no touching or aiming
+			# at a particular part is needed. A hand holding the trigger
+			# never grabs: clicks live on the trigger.
 			if controller.get_float("trigger") > 0.5:
 				continue
-			var slot := _nearest_slot_to_hand(controller.global_position)
-			if slot.is_empty() and ray != null and ray.is_colliding():
-				# No car under the hand: a press aimed at a car still takes it,
-				# while a press on a name plate leaves it to the plate drag.
-				var col: Object = ray.get_collider()
-				if _panel_slot_for_collider(col).is_empty():
-					slot = _find_slot_for_collider(col)
+			var slot: Dictionary = selected_slot
 			if slot.is_empty():
 				continue
-			if slot != selected_slot:
-				_select_slot(slot)
 			var root: Node3D = slot.get("root")
 			if root != null:
 				slot["falling"] = false
@@ -1492,7 +1483,9 @@ func _ensure_vr_room() -> void:
 
 
 func _cycle_car_plates() -> void:
-	car_plate_mode = (car_plate_mode + 1) % 3
+	# The blue name-only plate with its leader is intentionally not part of
+	# the default cycle: «Данные» toggles the full car information on and off.
+	car_plate_mode = 2 if car_plate_mode == 1 else 1
 	for slot in car_slots:
 		_apply_car_plate_style(slot)
 	_update_data_button_label()
@@ -2019,7 +2012,7 @@ func _build_palette() -> void:
 		{"name": "PhysicsToggle", "text": "Гравитация: выкл", "w": 0.20},
 		{"name": "VRRoomToggle", "text": "VR: выкл", "w": 0.12},
 		{"name": "CalibOpen", "text": "Калибровка", "w": 0.15},
-		{"name": "StartStop", "text": "Рейс", "w": 0.085},
+		{"name": "StartStop", "text": "Race", "w": 0.10},
 		{"name": "ResetCar", "text": "Сброс", "w": 0.085},
 		{"name": "CloseMenu", "text": "Закрыть", "w": 0.085},
 	]
@@ -3629,7 +3622,7 @@ func _update_car_panels() -> void:
 		panel.visible = visible_now
 		var leader: MeshInstance3D = slot.get("leader")
 		if leader != null:
-			leader.visible = visible_now
+			leader.visible = false
 		var layer := 1 if (visible_now and not menu_open) else 0
 		for c in (slot.get("panel_colliders", []) as Array):
 			if c is StaticBody3D:
@@ -3652,7 +3645,6 @@ func _update_car_panels() -> void:
 			var distance := camera.global_position.distance_to(panel.global_position)
 			panel_scale = clampf(distance * 0.505, 0.25, 4.5)
 		panel.scale = Vector3.ONE * panel_scale
-		_update_leader_line(slot)
 
 
 func _update_leader_line(slot: Dictionary) -> void:
@@ -4190,7 +4182,7 @@ func _stop_drive(exit_vr: bool = true) -> void:
 
 func _update_start_button_label() -> void:
 	if start_stop_label != null:
-		start_stop_label.text = "Стоп" if drive_mode else "Рейс"
+		start_stop_label.text = "Стоп" if drive_mode else "Race"
 
 
 func _orient_car_for_driving() -> void:
@@ -4981,19 +4973,19 @@ func _set_button_layer(buttons: Array, layer: int) -> void:
 func _build_calibration_ui() -> void:
 	calibration_root = Node3D.new()
 	calibration_root.name = "FloorCalibration"
-	calibration_root.position = Vector3(0.0, -0.30, -1.0)
+	calibration_root.position = Vector3(0.0, -0.24, -0.80)
 	camera.add_child(calibration_root)
 
 	var background := MeshInstance3D.new()
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.96, 0.10)
+	quad.size = Vector2(1.04, 0.15)
 	background.mesh = quad
 	background.material_override = _make_ui_material(Color(0.02, 0.025, 0.035, 0.72), true)
 	background.position = Vector3(0.0, 0.0, -0.02)
 	calibration_root.add_child(background)
 
 	var defs: Array = [
-		{"name": "CalibConfirm", "text": "Начать", "w": 0.24},
+		{"name": "CalibConfirm", "text": "Начать", "w": 0.30},
 		{"name": "CalibFloor", "text": "Пол", "w": 0.14},
 		{"name": "CalibTable", "text": "Стол", "w": 0.14},
 		{"name": "CalibUp", "text": "Выше +5", "w": 0.17},
@@ -5007,7 +4999,7 @@ func _build_calibration_ui() -> void:
 	var x := -total * 0.5
 	for d in defs:
 		var w := float(d["w"])
-		var button := _make_ui_button(str(d["name"]), Vector2(w, 0.05), Color(0.14, 0.16, 0.2, 1.0))
+		var button := _make_ui_button(str(d["name"]), Vector2(w, 0.08), Color(0.14, 0.16, 0.2, 1.0))
 		button.position = Vector3(x + w * 0.5, 0.0, 0.0)
 		var label := Label3D.new()
 		label.text = str(d["text"])
