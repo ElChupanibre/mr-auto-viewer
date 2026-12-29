@@ -181,7 +181,7 @@ var hood_nodes: Array = []
 var hood_open := false
 var trunk_nodes: Array = []
 var trunk_open := false
-# Per-hand car holds: side -> {"slot", "ctrl_tf", "car_tf"}. A grip press takes
+# Per-hand car holds: side -> {"slot", "grab_offset"}. A grip press takes
 # the car the hand touches; one hold carries and rotates it, two holds on the
 # same car pinch-scale it. grip_press_pos remembers where each grip went down
 # so a tap (click) is told apart from a hold (drag).
@@ -285,7 +285,7 @@ var sat_highlight: MeshInstance3D
 var menu_open := false
 var menu_forced := false
 var menu_mode := "main"
-var menu_anchor := Vector3(0.0, -0.08, -1.0)
+var menu_anchor := Vector3(0.0, -0.31, -1.05)
 var menu_eye_anchor_pending := true
 const WRIST_MENU_OFFSET := Vector3(0.0, 0.03, 0.08)
 var menu_detached := false
@@ -445,8 +445,6 @@ func _ready() -> void:
 	_build_tuning_ui()
 	_build_calibration_ui()
 	_apply_menu_overlay()
-	# GUI живёт в мире: граб вращает и двигает, триггер сдвигает.
-	_set_menu_detached(true)
 	_load_car(0)
 	_enter_calibration()
 
@@ -674,7 +672,6 @@ func _start_desktop_preview() -> void:
 	_build_tuning_ui()
 	_build_calibration_ui()
 	_apply_menu_overlay()
-	_set_menu_detached(true)
 	_load_car(car_to_load)
 	camera.rotation_degrees = Vector3(preview_camera_pitch, 0, 0)
 	if preview_spawn > 1:
@@ -840,7 +837,7 @@ func _update_hint() -> void:
 	elif menu_open and menu_mode == "garage":
 		hint_label.text = "Гараж · машин: %d из %d\nКнопка модели — спавн её в ряд рядом\nУбрать — последняя машина · Ряд — расставить всех" % [car_slots.size(), MAX_CARS]
 	elif menu_open:
-		var detached_line := "\nМеню в мире — граб за руку: поворот+сдвиг; триггер: сдвиг" if menu_detached else ""
+		var detached_line := "\nМеню откреплено — хват на меню перемещает его" if menu_detached else ""
 		var feats: PackedStringArray = []
 		if headlights_on:
 			feats.append("фары вкл")
@@ -864,7 +861,7 @@ func _update_hint() -> void:
 	else:
 		var multi_line := "\nНад каждой машиной — панель: граб за фон — двигать, клик триггером — выбрать" if car_slots.size() > 1 else ""
 		var physics_line := "\nГравитация: хват — взять машину, отпусти — упадёт" if physics_mode else ""
-		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину рукой · одна рука — крутить · два хвата на машине — размер%s%s" % [car_name, scale_labels[scale_index], multi_line, physics_line]
+		hint_label.text = "%s · %s\nКлик левого стика — меню\nВперёд: левый стик — от себя; правый стик — поворот\nХват — взять машину рукой · две руки — поднимать и вращать%s%s" % [car_name, scale_labels[scale_index], multi_line, physics_line]
 
 
 func _update_grab() -> void:
@@ -909,23 +906,23 @@ func _update_grab() -> void:
 				slot["fall_vel_y"] = 0.0
 				grab_offsets[side] = {
 					"slot": slot,
-					"ctrl_tf": controller.global_transform,
-					"car_tf": root.global_transform,
+					"grab_offset": controller.global_position - root.global_position,
 				}
 				two_hand_grab.clear()
 				if grab_offsets.has("left") and grab_offsets.has("right") \
 						and (grab_offsets["left"] as Dictionary)["slot"] == slot:
-					_start_two_hand_scale()
+					_start_two_hand_grab()
 		elif not down and grip_press_pos.has(side):
 			grip_press_pos.erase(side)
 			if grab_offsets.has(side):
 				_release_hand_grab(side)
-	# Two holds on one car pinch-scale it; every other hold carries its car.
+	# Two hands on one car move and rotate it in 3D; a single hand only
+	# carries it by translation.
 	var both_held := grab_offsets.has("left") and grab_offsets.has("right")
 	var same_slot: bool = both_held \
 		and (grab_offsets["left"] as Dictionary)["slot"] == (grab_offsets["right"] as Dictionary)["slot"]
 	if both_held and same_slot and not two_hand_grab.is_empty():
-		_update_two_hand_scale()
+		_update_two_hand_grab()
 		return
 	for side in ["left", "right"]:
 		if not grab_offsets.has(side):
@@ -941,10 +938,9 @@ func _update_grab() -> void:
 		if slot_root == null:
 			grab_offsets.erase(side)
 			continue
-		# Rigid follow: the car keeps its pose relative to the hand, so one
-		# hand carries it and rotates it in every plane.
-		var delta := ctrl.global_transform * (hold["ctrl_tf"] as Transform3D).inverse()
-		slot_root.global_transform = delta * (hold["car_tf"] as Transform3D)
+		# One hand carries the car without rotating it; rotation requires both
+		# hands on the same car.
+		slot_root.global_position = ctrl.global_position - (hold["grab_offset"] as Vector3)
 
 
 func _clear_grabs() -> void:
@@ -1590,7 +1586,7 @@ func _release_hand_grab(side: String) -> void:
 	grip_press_pos.erase(side)
 	if grab_offsets.has("left") and grab_offsets.has("right") \
 			and (grab_offsets["left"] as Dictionary)["slot"] == (grab_offsets["right"] as Dictionary)["slot"]:
-		_start_two_hand_scale()
+		_start_two_hand_grab()
 		return
 	two_hand_grab.clear()
 	# The hand that keeps holding resumes the carry from where the car stands.
@@ -1601,8 +1597,7 @@ func _release_hand_grab(side: String) -> void:
 		var ctrl: XRController3D = left_controller if rest == "left" else right_controller
 		var root: Node3D = hold["slot"].get("root")
 		if ctrl != null and root != null:
-			hold["ctrl_tf"] = ctrl.global_transform
-			hold["car_tf"] = root.global_transform
+			hold["grab_offset"] = ctrl.global_position - root.global_position
 	if physics_mode and not released_slot.is_empty():
 		var still_held := false
 		for hold2 in grab_offsets.values():
@@ -1622,7 +1617,7 @@ func _start_car_falling(slot: Dictionary) -> void:
 	slot["upright_basis"] = Basis(Vector3.UP, _yaw_from_basis(root.global_transform.basis))
 
 
-func _start_two_hand_scale() -> void:
+func _start_two_hand_grab() -> void:
 	if not (grab_offsets.has("left") and grab_offsets.has("right")):
 		two_hand_grab.clear()
 		return
@@ -1631,44 +1626,49 @@ func _start_two_hand_scale() -> void:
 	if hold["slot"] != other["slot"]:
 		two_hand_grab.clear()
 		return
-	var d := left_controller.global_position.distance_to(right_controller.global_position)
-	if d < 0.05:
+	var root: Node3D = hold["slot"].get("root")
+	if root == null:
+		two_hand_grab.clear()
 		return
 	two_hand_grab = {
 		"slot": hold["slot"],
-		"d0": d,
-		"s0": _slot_hand_scale(hold["slot"]),
+		"frame": _make_two_hand_frame(left_controller.global_position, right_controller.global_position),
+		"car": root.global_transform,
 	}
 
 
-func _slot_hand_scale(slot: Dictionary) -> float:
-	if slot == selected_slot:
-		return hand_scale
-	return float((slot["state"] as Dictionary).get("hand_scale", 1.0))
-
-
-# Bringing the two gripping hands together shrinks the car, spreading them
-# grows it. The pinch scale lives in the slot state, apart from the menu
-# preset, so each car keeps its own hand-made size.
-func _update_two_hand_scale() -> void:
-	# The trigger hand clicks; it never scales the car either.
+func _update_two_hand_grab() -> void:
+	# The trigger hand clicks; it never moves the car either.
 	if left_controller.get_float("trigger") > 0.5 or right_controller.get_float("trigger") > 0.5:
 		return
 	var slot: Dictionary = two_hand_grab["slot"]
-	var d := left_controller.global_position.distance_to(right_controller.global_position)
-	var d0 := float(two_hand_grab["d0"])
-	if d < 0.05 or d0 < 0.01:
+	var root: Node3D = slot.get("root")
+	if root == null:
 		return
-	var hs := clampf(float(two_hand_grab["s0"]) * d / d0, 0.2, 5.0)
-	(slot["state"] as Dictionary)["hand_scale"] = hs
-	if slot == selected_slot:
-		hand_scale = hs
-		_apply_scale()
-	else:
-		var root: Node3D = slot.get("root")
-		if root != null:
-			var st := slot["state"] as Dictionary
-			root.scale = Vector3.ONE * float(scale_factors[int(st.get("scale_index", 0))]) * hs
+	var frame_now := _make_two_hand_frame(left_controller.global_position, right_controller.global_position)
+	var delta: Transform3D = frame_now * (two_hand_grab["frame"] as Transform3D).affine_inverse()
+	root.global_transform = delta * (two_hand_grab["car"] as Transform3D)
+
+
+func _make_two_hand_frame(p0: Vector3, p1: Vector3) -> Transform3D:
+	# X follows the line between the hands, Y follows the controllers' up axis
+	# (this supplies roll around that line). The basis is orthonormal and
+	# right-handed before use.
+	var x_axis := p1 - p0
+	if x_axis.length_squared() < 0.0001:
+		x_axis = left_controller.global_transform.basis.x
+	x_axis = x_axis.normalized()
+	var up: Vector3 = left_controller.global_transform.basis.y + right_controller.global_transform.basis.y
+	up -= x_axis * up.dot(x_axis)
+	if up.length_squared() < 0.0001:
+		up = left_controller.global_transform.basis.z - x_axis * left_controller.global_transform.basis.z.dot(x_axis)
+	if up.length_squared() < 0.0001:
+		var fallback := Vector3.UP if absf(x_axis.dot(Vector3.UP)) < 0.9 else Vector3.FORWARD
+		up = fallback - x_axis * fallback.dot(x_axis)
+	up = up.normalized()
+	var z_axis := x_axis.cross(up).normalized()
+	up = z_axis.cross(x_axis).normalized()
+	return Transform3D(Basis(x_axis, up, z_axis), (p0 + p1) * 0.5)
 
 
 
@@ -1855,11 +1855,7 @@ func _update_doors(delta: float) -> void:
 
 func _setup_rays() -> void:
 	left_ray = _make_ray(left_controller)
-	left_beam = _make_beam(left_ray)
 	right_ray = _make_ray(right_controller)
-	right_beam = _make_beam(right_ray)
-	_make_hand_brick(left_controller)
-	_make_hand_brick(right_controller)
 
 
 # A plain brick on each hand, drawn on the pointer layer: it shows where the
@@ -1919,9 +1915,11 @@ func _update_ray_masks() -> void:
 
 
 func _update_pointer(ray: RayCast3D, beam: MeshInstance3D) -> void:
-	if ray == null or beam == null:
+	if ray == null:
 		return
 	ray.force_raycast_update()
+	if beam == null:
+		return
 	var length := POINTER_RANGE
 	if ray.is_colliding():
 		length = clampf(ray.global_position.distance_to(ray.get_collision_point()), 0.05, POINTER_RANGE)
@@ -3249,23 +3247,23 @@ func _set_menu_detached(detached: bool) -> void:
 			menu_world_anchor = Node3D.new()
 			menu_world_anchor.name = "MenuWorldAnchor"
 			add_child(menu_world_anchor)
-		# Detaching returns the menu to its place in front of the viewer, not
-		# to wherever the wrist was holding it. _menu_eye_anchor retries once
-		# the head pose is valid.
-		if camera != null:
-			menu_world_anchor.global_transform = camera.global_transform \
-				* Transform3D(Basis.IDENTITY, menu_anchor)
-		menu_eye_anchor_pending = true
+		# Detach where the menu currently hangs: it stays fixed in the room.
 		for entry in _menu_roots():
 			var node: Node3D = entry["node"]
 			if node != null and node.get_parent() != menu_world_anchor:
 				node.reparent(menu_world_anchor, true)
 		menu_detached = true
 	else:
-		# Attached: the anchor rides above the left wrist; _update_menu_wrist_anchor
-		# moves it every frame, so the roots stay parented to the anchor.
+		# Reattach the menu to the view at its original offset in front of
+		# the viewer.
+		for entry in _menu_roots():
+			var node: Node3D = entry["node"]
+			if node == null:
+				continue
+			if node.get_parent() != camera:
+				node.reparent(camera, false)
+			node.transform = Transform3D(Basis.IDENTITY, menu_anchor + entry["offset"])
 		menu_detached = false
-		menu_eye_anchor_pending = false
 	_update_menu_pin_label()
 	_update_hint()
 
@@ -3299,7 +3297,8 @@ func _update_menu_drag() -> void:
 				continue
 			if ray.is_colliding() and _collider_is_menu(ray.get_collider()):
 				menu_drag_side = side
-				# Grip grabs the panel rigidly, so it follows the hand rotation.
+				# The world-space menu is moved by translation only; it does
+				# not tilt or spin with the controller.
 				menu_drag_ctrl_start = controller.global_transform
 				menu_drag_anchor_start_tf = menu_world_anchor.global_transform
 				break
@@ -3310,8 +3309,8 @@ func _update_menu_drag() -> void:
 	if not held:
 		menu_drag_side = ""
 		return
-	var delta := active_controller.global_transform * menu_drag_ctrl_start.inverse()
-	menu_world_anchor.global_transform = delta * menu_drag_anchor_start_tf
+	menu_world_anchor.global_position = menu_drag_anchor_start_tf.origin \
+		+ (active_controller.global_position - menu_drag_ctrl_start.origin)
 
 
 # The XR pose is identity until tracking starts, so the initial world anchor
@@ -6079,8 +6078,6 @@ func _process(delta: float) -> void:
 	_update_pointer(left_ray, left_beam)
 	_update_pointer(right_ray, right_beam)
 	_update_menu_drag()
-	_menu_eye_anchor()
-	_update_menu_wrist_anchor()
 	_update_car_panels()
 	_update_car_panel_drag()
 	_update_car_shadows()
